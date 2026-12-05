@@ -1,0 +1,17 @@
+#!/bin/sh
+# postrm du paquet « osmose ».
+# Les groupes osmose-admin / osmose-remote et /var/lib/osmose sont conservés
+# (ils peuvent contenir les clés WireGuard et l'identifiant de la machine).
+set -e
+
+case "$1" in
+    remove|purge)
+        if [ -z "${DPKG_ROOT:-}" ] && [ -d /run/systemd/system ]; then
+            systemctl --system daemon-reload >/dev/null 2>&1 || true
+            systemctl reload dbus.service >/dev/null 2>&1 || true
+            systemctl try-reload-or-restart polkit.service >/dev/null 2>&1 || true
+        fi
+        ;;
+esac
+
+exit 0

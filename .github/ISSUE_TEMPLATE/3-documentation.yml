@@ -1,0 +1,21 @@
+name: Documentation
+description: Une erreur, un manque ou un passage peu clair dans la documentation.
+labels: [documentation]
+body:
+  - type: input
+    id: page
+    attributes:
+      label: Page ou fichier
+      placeholder: "README.md, docs/acces-distant.md…"
+    validations:
+      required: true
+  - type: textarea
+    id: probleme
+    attributes:
+      label: Ce qui est faux, manquant ou peu clair
+    validations:
+      required: true
+  - type: textarea
+    id: proposition
+    attributes:
+      label: Proposition (facultatif)

@@ -1,0 +1,42 @@
+# Osmose : unités activées dans l'image (systemctl preset-all, osmose-base).
+# Debian n'a pas de politique « disable * » : toute unité non citée ici ni dans
+# 90-systemd.preset serait activée ; on fixe donc explicitement les cas sensibles.
+enable osmose-firstboot.service
+enable nftables.service
+enable ssh.service
+disable ssh.socket
+enable xrdp.service
+enable xrdp-sesman.service
+enable systemd-networkd.service
+enable systemd-networkd-wait-online.service
+enable systemd-resolved.service
+enable systemd-timesyncd.service
+enable cloud-init-local.service
+enable cloud-init-main.service
+enable cloud-init-network.service
+enable cloud-config.service
+enable cloud-final.service
+enable apt-daily.timer
+enable apt-daily-upgrade.timer
+enable fstrim.timer
+disable systemd-time-wait-sync.service
+disable systemd-boot-update.service
+disable systemd-confext.service
+disable systemd-sysext.service
+disable systemd-homed.service
+disable systemd-homed-activate.service
+disable systemd-userdbd.socket
+disable systemd-mountfsd.socket
+disable systemd-nsresourced.socket
+disable systemd-journald-audit.socket
+disable remote-cryptsetup.target
+disable machines.target
+disable e2scrub_all.timer
+disable e2scrub_reap.service
+disable dpkg-db-backup.timer
+disable systemd-pstore.service
+disable wg-quick@.service
+# Activé à la demande par D-Bus (org.osmose.Broker1) : pas de démarrage au boot.
+disable osmose-broker.service
+# grub est sur l'ESP (menu géré par /usr/libexec/osmose/update-esp) : grubenv inutile.
+disable grub-common.service

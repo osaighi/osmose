@@ -1,0 +1,16 @@
+Package: osmose-base
+Version: @VERSION@
+Architecture: all
+Maintainer: Osmose contributors <maintainers@example.com>
+Installed-Size: @INSTALLED_SIZE@
+Pre-Depends: dpkg (>= 1.19.1)
+Depends: systemd, systemd-sysv, dbus, dbus-user-session, polkitd, sudo, passwd, util-linux, openssh-server, openssl, nftables, wireguard-tools, iproute2, xrdp (>= 0.10), xorgxrdp, xauth, openbox, tint2, x11-xserver-utils, procps, systemd-zram-generator, unattended-upgrades
+Recommends: cloud-init, cloud-guest-utils, pcmanfm, lxterminal, libgtk-3-bin, fonts-dejavu-core, qrencode, adwaita-icon-theme
+Section: admin
+Priority: optional
+Homepage: https://github.com/osaighi/osmose
+Description: Osmose - configuration de base du système
+ Configuration du système Osmose : accès distant (xrdp en TLS 1.3 derrière
+ WireGuard, SSH par clés uniquement), pare-feu nftables, session graphique
+ (openbox, tint2), premier démarrage (osmose-firstboot), journald, zram,
+ élagage de la documentation et mises à jour de sécurité automatiques.

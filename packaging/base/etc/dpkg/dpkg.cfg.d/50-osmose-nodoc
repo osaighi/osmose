@@ -1,0 +1,17 @@
+# Osmose : pas de documentation ni de traductions inutiles (osmose-base).
+# Les fichiers de licence sont conservés.
+path-exclude=/usr/share/doc/*
+path-include=/usr/share/doc/*/copyright
+path-exclude=/usr/share/man/*
+path-exclude=/usr/share/groff/*
+path-exclude=/usr/share/info/*
+path-exclude=/usr/share/gtk-doc/*
+path-exclude=/usr/share/lintian/*
+path-exclude=/usr/share/linda/*
+# Traductions : seulement le français et l'anglais.
+path-exclude=/usr/share/locale/*
+path-include=/usr/share/locale/locale.alias
+path-include=/usr/share/locale/fr/*
+path-include=/usr/share/locale/fr_*/*
+path-include=/usr/share/locale/en/*
+path-include=/usr/share/locale/en_*/*

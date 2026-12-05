@@ -1,0 +1,15 @@
+// Osmose : seules les mises à jour de sécurité Debian sont appliquées automatiquement.
+// Remplace la liste par défaut (qui inclut aussi les révisions stables).
+#clear Unattended-Upgrade::Origins-Pattern;
+Unattended-Upgrade::Origins-Pattern {
+        "origin=Debian,codename=${distro_codename},label=Debian-Security";
+        "origin=Debian,codename=${distro_codename}-security,label=Debian-Security";
+};
+Unattended-Upgrade::Package-Blacklist {
+};
+// Les noyaux retirés sont aussi retirés de l'ESP (/etc/kernel/postrm.d/zz-osmose-esp).
+Unattended-Upgrade::Remove-Unused-Kernel-Packages "true";
+Unattended-Upgrade::Remove-New-Unused-Dependencies "true";
+Unattended-Upgrade::Remove-Unused-Dependencies "false";
+Unattended-Upgrade::Automatic-Reboot "false";
+Unattended-Upgrade::SyslogEnable "true";

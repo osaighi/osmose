@@ -1,0 +1,5 @@
+// Osmose : mises à jour de sécurité automatiques (osmose-base).
+APT::Periodic::Update-Package-Lists "1";
+APT::Periodic::Unattended-Upgrade "1";
+// « apt-get clean » chaque semaine : aucun paquet téléchargé ne s'accumule.
+APT::Periodic::CleanInterval "7";

@@ -1,0 +1,46 @@
+[package]
+name = "osmose-shell"
+description = "Shell graphique d'Osmose : porte d'accès (compte IA, accueil), assistant, confirmations, notifications"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+osmose-proto.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["rt", "macros", "time", "sync"] }
+zbus.workspace = true
+futures.workspace = true
+# Rendu logiciel + winit X11 (sessions xrdp sans GPU). Polices : fontique/fontconfig
+# (activé par `std` de slint).
+slint.workspace = true
+# Attributs X11 des notifications (fenêtres sans focus clavier, cf.
+# `ui::window_attributes_hook`) : `BackendSelector::with_winit_window_attributes_hook`.
+# La fonctionnalité `unstable-winit-030` de `slint` activerait aussi le backend Wayland
+# (bien plus lourd) : on l'active donc sur le sélecteur seul, sans fonctionnalités par
+# défaut. Crates internes de slint (version exacte) : à mettre à jour avec slint. winit
+# est déjà compilé par slint avec les mêmes fonctionnalités : aucun coût.
+i-slint-backend-selector = { version = "=1.19.1", default-features = false, features = ["unstable-winit-030"] }
+winit = { version = "0.30.13", default-features = false, features = ["x11"] }
+qrcode = { workspace = true, features = ["std"] }
+# Géométrie de l'écran X11 (déjà utilisé par winit : pas de compilation supplémentaire).
+x11rb = { version = "0.13", default-features = false }
+# renameat2(RENAME_NOREPLACE) : enregistrement atomique des données confidentielles.
+nix = { workspace = true, features = ["fs"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+# Tests seulement : vérifie le couplage du texte des limites d'utilisation (`AiError::UsageLimit`,
+# relayé tel quel par osmosed dans `Failed`). Jamais lié au binaire.
+osmose-ai.workspace = true
+
+[build-dependencies]
+slint-build = "1.19"
+
+[[example]]
+name = "mock-assistant"
+path = "examples/mock_assistant.rs"

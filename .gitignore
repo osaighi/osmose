@@ -1,0 +1,24 @@
+# Sorties de construction
+/target*/
+/dist/
+/image/mkosi.output/
+/image/mkosi.cache/
+/image/mkosi.tools/
+*.qcow2
+*.raw
+*.iso
+*.deb
+*.o
+# Tests (VM, captures, journaux, binaires de test produits par make)
+/tests/out/
+/tests/fixtures/windows/out/
+# Python
+__pycache__/
+*.pyc
+# mkosi : clés (mkosi genkey écrit la clé privée Secure Boot ici) et réglages locaux
+/image/mkosi.key
+/image/mkosi.crt
+/image/mkosi.local.conf
+/image/mkosi.local/
+# Racine système arm64 de compilation croisée (scripts/arm64-sysroot.sh)
+/sysroot*/

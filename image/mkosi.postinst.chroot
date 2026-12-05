@@ -1,0 +1,80 @@
+#!/bin/sh
+# Osmose : réglages de l'image exécutés dans l'image (mkosi-chroot), après
+# l'installation des paquets et avant presets / sysusers / firstboot de mkosi.
+set -eu
+
+# Langues : français (par défaut) et anglais.
+cat > /etc/locale.gen <<'LOCALES'
+fr_FR.UTF-8 UTF-8
+en_US.UTF-8 UTF-8
+LOCALES
+locale-gen >/dev/null
+printf 'LANG=fr_FR.UTF-8\n' > /etc/default/locale
+printf 'LANG=fr_FR.UTF-8\n' > /etc/locale.conf
+
+# Compte root verrouillé (aucun mot de passe, pas de connexion SSH : voir sshd_config.d).
+passwd -l root >/dev/null
+
+# Groupes d'Osmose (normalement créés par les paquets).
+for g in osmose-admin osmose-remote; do
+    getent group "$g" >/dev/null || groupadd --system "$g"
+done
+
+# Fragment nftables du broker (créé par le postinst d'osmose-base ; garde-fou).
+install -d -m 0755 /etc/osmose/nftables.d
+if [ ! -e /etc/osmose/nftables.d/ssh.nft ]; then
+    printf '# Géré par osmose-broker (action remote_lockdown). Table vide = SSH public (clés uniquement).\ntable inet osmose_ssh {\n}\n' \
+        > /etc/osmose/nftables.d/ssh.nft
+fi
+# Vérification de la syntaxe du pare-feu. Sous émulation (arm64 construit sur x86-64),
+# qemu-user ne gère pas les sockets netlink de nftables : la vérification est alors
+# faite par la construction amd64 et par scripts/test-e2e.sh.
+if ! nft_out=$(nft -c -f /etc/nftables.conf 2>&1); then
+    case "$nft_out" in
+        *"Netlink socket"*)
+            echo "avertissement : nft -c indisponible ici (émulation ?), syntaxe non vérifiée" >&2
+            ;;
+        *)
+            printf '%s\n' "$nft_out" >&2
+            exit 1
+            ;;
+    esac
+fi
+
+# Détournements d'osmose-base (xrdp, nftables, openbox, tint2) : la version Debian de
+# chaque fichier doit exister en .distrib et son paquet doit en connaître l'empreinte
+# (sinon une purge d'osmose-base laisserait ces services sans configuration).
+bad=""
+diversions=$(dpkg-divert --list) || exit 1
+for f in $(printf '%s\n' "$diversions" | awk '$1 == "diversion" && $NF == "osmose-base" { print $3 }'); do
+    if [ ! -e "$f.distrib" ] || grep -qxF " $f newconffile" /var/lib/dpkg/status; then
+        bad="$bad $f"
+    fi
+done
+if [ -n "$bad" ]; then
+    echo "erreur : version Debian perdue pour :$bad (voir packaging/debian/osmose-base.preinst)" >&2
+    exit 1
+fi
+
+# Le serveur SSH est démarré par son service (pas par activation de socket).
+systemctl disable ssh.socket >/dev/null 2>&1 || true
+
+# Base de données matérielle de udev, compilée dans /usr comme sur une installation Debian
+# (le postinst de udev ne la produit pas ici, et mkosi ne le fait qu'avec un systemd-hwdb
+# sur l'hôte). Sans elle, systemd-hwdb-update la compile au premier démarrage dans /etc
+# (13 Mo, plus d'une minute de calcul sous émulation, délai de 90 s parfois dépassé), copie
+# qui masquerait ensuite celles régénérées dans /usr par les mises à jour de udev.
+systemd-hwdb --usr update
+rm -f /etc/udev/hwdb.bin
+[ -s /usr/lib/udev/hwdb.bin ] || { echo "erreur : /usr/lib/udev/hwdb.bin absent" >&2; exit 1; }
+
+# initrd Debian (initramfs-tools, MODULES=most, zstd) : transmis à mkosi par
+# $ARTIFACTDIR/io.mkosi.initrd, à la place de l'initrd générique de mkosi.
+: "${ARTIFACTDIR:?}"
+install -d "$ARTIFACTDIR/io.mkosi.initrd"
+for moddir in /usr/lib/modules/*/; do
+    kver=$(basename "$moddir")
+    [ -e "/boot/vmlinuz-$kver" ] || continue
+    update-initramfs -c -k "$kver" >/dev/null
+    cp "/boot/initrd.img-$kver" "$ARTIFACTDIR/io.mkosi.initrd/initrd.img-$kver"
+done

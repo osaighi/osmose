@@ -1,0 +1,69 @@
+#!/bin/sh
+# postinst du paquet « osmose-base » (configuration du système Osmose).
+set -e
+
+SSH_NFT=/etc/osmose/nftables.d/ssh.nft
+
+enable_unit() {
+    # deb-systemd-helper respecte un « disable » explicite de l'administrateur
+    # lors des mises à jour ; il fonctionne aussi pendant la construction de l'image.
+    if deb-systemd-helper --quiet was-enabled "$1"; then
+        deb-systemd-helper enable "$1" >/dev/null || true
+    else
+        deb-systemd-helper update-state "$1" >/dev/null || true
+    fi
+}
+
+case "$1" in
+    configure)
+        # Groupes (aussi créés par le paquet osmose) : nécessaires à cloud-init et xrdp.
+        if command -v systemd-sysusers >/dev/null 2>&1; then
+            systemd-sysusers osmose-base.conf >/dev/null 2>&1 || true
+        fi
+        for g in osmose-admin osmose-remote; do
+            getent group "$g" >/dev/null 2>&1 || groupadd --system "$g"
+        done
+
+        install -d -m 0755 /etc/osmose /etc/osmose/nftables.d /var/lib/osmose
+
+        # Fragment nftables du broker (verrouillage SSH). Ce n'est PAS un conffile :
+        # osmose-broker le réécrit, une mise à jour ne doit jamais l'écraser.
+        if [ ! -e "$SSH_NFT" ]; then
+            umask 022
+            cat > "$SSH_NFT.tmp" <<'NFT'
+# Géré par osmose-broker (action remote_lockdown). Table vide = SSH public (clés uniquement).
+table inet osmose_ssh {
+}
+NFT
+            mv -f "$SSH_NFT.tmp" "$SSH_NFT"
+        fi
+
+        # Journal persistant.
+        install -d -m 2755 -g systemd-journal /var/log/journal 2>/dev/null || true
+
+        # Première configuration seulement pour ces unités (l'administrateur garde la main ensuite).
+        enable_unit osmose-firstboot.service
+        enable_unit nftables.service
+        enable_unit systemd-networkd.service
+        enable_unit systemd-resolved.service
+        enable_unit systemd-timesyncd.service
+        enable_unit ssh.service
+        enable_unit xrdp.service
+        enable_unit xrdp-sesman.service
+
+        if [ -z "${DPKG_ROOT:-}" ] && [ -d /run/systemd/system ]; then
+            systemctl --system daemon-reload >/dev/null 2>&1 || true
+            systemctl try-reload-or-restart ssh.service >/dev/null 2>&1 || true
+            systemctl try-reload-or-restart nftables.service >/dev/null 2>&1 || true
+            systemctl try-restart xrdp.service xrdp-sesman.service >/dev/null 2>&1 || true
+        fi
+        ;;
+    abort-upgrade|abort-remove|abort-deconfigure|triggered)
+        ;;
+    *)
+        echo "postinst appelé avec un argument inconnu « $1 »" >&2
+        exit 1
+        ;;
+esac
+
+exit 0

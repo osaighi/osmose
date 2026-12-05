@@ -1,0 +1,375 @@
+// Éléments communs : boutons, conversation (bulles, activité, cartes de confirmation).
+
+import { ScrollView, LineEdit } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+
+// kind : 0 utilisateur, 1 assistant, 2 activité, 3 proposition, 4 erreur, 5 information,
+//        6 limite d'utilisation du forfait ChatGPT
+// state : 0 aucun, 1 en attente, 2 autorisée, 3 refusée, 4 expirée
+export struct ChatEntry {
+    kind: int,
+    text: string,
+    proposal-id: string,
+    state: int,
+}
+
+export component ActionButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> primary: false;
+    in property <bool> danger: false;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    min-width: label.preferred-width + 28px;
+    min-height: label.preferred-height + 14px;
+    border-radius: 8px;
+    border-width: primary ? 0px : 1px;
+    border-color: Theme.border;
+    opacity: enabled ? 1.0 : 0.45;
+    background: !enabled ? (primary ? Theme.accent : Theme.surface)
+        : touch.pressed ? (primary ? Theme.accent.darker(0.25) : Theme.surface-alt.darker(0.08))
+        : touch.has-hover ? (primary ? Theme.accent.brighter(0.12) : Theme.surface-alt)
+        : (primary ? Theme.accent : Theme.surface);
+
+    label := Text {
+        text: root.text;
+        font-size: Theme.font;
+        font-weight: primary ? 600 : 500;
+        color: root.primary ? Theme.accent-text : (root.danger ? Theme.danger : Theme.text);
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Identité ChatGPT, en texte seul (pas de logo : voir theme.slint).
+export component ChatgptTag inherits Rectangle {
+    border-radius: 6px;
+    background: Theme.chatgpt-bg;
+    min-width: tag.preferred-width + 14px;
+    min-height: tag.preferred-height + 6px;
+    max-width: tag.preferred-width + 14px;
+    max-height: tag.preferred-height + 6px;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    tag := Text {
+        text: "ChatGPT";
+        font-size: Theme.font-small;
+        font-weight: 700;
+        color: Theme.chatgpt-text;
+    }
+}
+
+// Pastille du mode de facturation du compte actif.
+// mode : 1 forfait ChatGPT, 2 abonnement Claude, 3 facturation à l'usage
+export component ModePill inherits Rectangle {
+    in property <int> mode;
+    in property <string> text;
+    border-radius: 6px;
+    background: mode == 1 ? Theme.chatgpt-bg : mode == 2 ? Theme.accent-soft : Theme.warning-bg;
+    border-width: mode == 3 ? 1px : 0px;
+    border-color: Theme.warning-border;
+    min-width: label.preferred-width + 14px;
+    min-height: label.preferred-height + 6px;
+    max-width: label.preferred-width + 14px;
+    max-height: label.preferred-height + 6px;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.text;
+    label := Text {
+        text: root.text;
+        font-size: Theme.font-small;
+        font-weight: 600;
+        color: root.mode == 1 ? Theme.chatgpt-text : root.mode == 2 ? Theme.accent : Theme.text;
+    }
+}
+
+// « Vous utilisez votre forfait ChatGPT » (première liaison ChatGPT seulement) : contenu
+// commun à PlanIntroWindow et au calque de la porte d'accès (GateWindow.plan-intro).
+export component PlanIntroPanel inherits VerticalLayout {
+    callback dismiss();
+    padding: 24px;
+    spacing: 14px;
+    alignment: start;
+    HorizontalLayout {
+        alignment: start;
+        ChatgptTag { }
+    }
+    Text {
+        text: "Vous utilisez votre forfait ChatGPT";
+        font-size: Theme.font-heading;
+        font-weight: 600;
+        color: Theme.text;
+        wrap: word-wrap;
+    }
+    Text {
+        text: "Les requêtes de l'assistant Osmose utilisent maintenant votre forfait ChatGPT : elles sont décomptées de l'utilisation incluse dans votre forfait (ou de vos crédits ChatGPT).";
+        wrap: word-wrap;
+        color: Theme.text;
+    }
+    Text {
+        text: "Vous pouvez consulter et gérer cette utilisation dans les réglages de ChatGPT. Dans Osmose, « Gérer l'utilisation », sous la zone de saisie de l'assistant, vous y conduit.";
+        wrap: word-wrap;
+        color: Theme.muted;
+    }
+    HorizontalLayout {
+        alignment: end;
+        ActionButton {
+            text: "Compris";
+            primary: true;
+            clicked => { root.dismiss(); }
+        }
+    }
+}
+
+// Limite d'utilisation du forfait ChatGPT atteinte : « Gérer l'utilisation » est l'action principale.
+component UsageLimitCard inherits Rectangle {
+    callback manage();
+    border-radius: Theme.radius;
+    background: Theme.warning-bg;
+    border-width: 1px;
+    border-color: Theme.warning-border;
+    VerticalLayout {
+        padding: 12px;
+        spacing: 8px;
+        HorizontalLayout {
+            alignment: start;
+            ChatgptTag { }
+        }
+        Text {
+            text: "Limite d'utilisation atteinte";
+            font-size: Theme.font-heading;
+            font-weight: 600;
+            color: Theme.text;
+        }
+        Text {
+            text: "Votre forfait ChatGPT, ou la limite fixée pour Osmose, ne permet plus de requêtes pour le moment. Consultez vos réglages d'utilisation ChatGPT pour voir quelle limite s'applique ou l'ajuster, puis réessayez.";
+            wrap: word-wrap;
+            font-size: Theme.font;
+            color: Theme.text;
+        }
+        HorizontalLayout {
+            alignment: end;
+            ActionButton {
+                text: "Gérer l'utilisation";
+                primary: true;
+                clicked => { root.manage(); }
+            }
+        }
+    }
+}
+
+component Bubble inherits Rectangle {
+    in property <string> text;
+    in property <bool> mine;
+    border-radius: Theme.radius;
+    background: mine ? Theme.user-bubble : Theme.surface;
+    border-width: mine ? 0px : 1px;
+    border-color: Theme.border;
+    HorizontalLayout {
+        padding: 10px;
+        TextInput {
+            text: root.text;
+            read-only: true;
+            single-line: false;
+            wrap: word-wrap;
+            font-size: Theme.font;
+            color: Theme.text;
+            selection-background-color: Theme.accent.with-alpha(0.35);
+        }
+    }
+}
+
+component ProposalCard inherits Rectangle {
+    in property <string> text;
+    in property <int> state;
+    callback answer(bool);
+    border-radius: Theme.radius;
+    background: Theme.accent-soft;
+    border-width: 1px;
+    border-color: Theme.accent;
+    VerticalLayout {
+        padding: 12px;
+        spacing: 8px;
+        Text {
+            text: "Action proposée — votre accord est nécessaire";
+            font-size: Theme.font-small;
+            font-weight: 600;
+            color: Theme.accent;
+        }
+        Text {
+            text: root.text;
+            wrap: word-wrap;
+            font-size: Theme.font;
+            font-weight: 600;
+            color: Theme.text;
+        }
+        if root.state == 1: HorizontalLayout {
+            spacing: 8px;
+            alignment: end;
+            ActionButton {
+                text: "Refuser";
+                clicked => { root.answer(false); }
+            }
+            ActionButton {
+                text: "Autoriser";
+                primary: true;
+                clicked => { root.answer(true); }
+            }
+        }
+        if root.state != 1: Text {
+            text: root.state == 2 ? "✔ Autorisée" : root.state == 3 ? "✖ Refusée" : "Sans réponse (expirée)";
+            font-size: Theme.font-small;
+            color: root.state == 2 ? Theme.success : Theme.muted;
+            horizontal-alignment: right;
+        }
+    }
+}
+
+export component ChatView inherits Rectangle {
+    in property <[ChatEntry]> entries;
+    in property <bool> busy;
+    in property <string> placeholder: "Votre message…";
+    in property <string> empty-text: "";
+    // Une carte attend la réponse de l'utilisateur.
+    in property <bool> waiting;
+    // Bandeau du forfait ChatGPT : 0 aucun, 1 « Utilise le forfait ChatGPT », 2 limite atteinte.
+    in property <int> plan;
+    callback send(string);
+    callback confirm(string, bool);
+    callback stop();
+    callback manage-usage();
+
+    public function focus-input() {
+        input.focus();
+    }
+
+    VerticalLayout {
+        spacing: 10px;
+        scroll := ScrollView {
+            vertical-stretch: 1;
+            changed content-height => {
+                // Défile automatiquement vers le dernier message.
+                self.content-y = min(0px, self.visible-height - self.content-height);
+            }
+            VerticalLayout {
+                padding: 6px;
+                spacing: 10px;
+                alignment: start;
+                if root.entries.length == 0 && root.empty-text != "": Text {
+                    text: root.empty-text;
+                    wrap: word-wrap;
+                    color: Theme.muted;
+                    font-size: Theme.font;
+                    horizontal-alignment: center;
+                }
+                for e in root.entries: HorizontalLayout {
+                    alignment: e.kind == 0 ? LayoutAlignment.end : LayoutAlignment.stretch;
+                    padding-left: e.kind == 0 ? 48px : 0px;
+                    padding-right: e.kind == 1 ? 24px : 0px;
+                    if e.kind == 0 || e.kind == 1: Bubble {
+                        text: e.text;
+                        mine: e.kind == 0;
+                    }
+                    if e.kind == 2: Text {
+                        text: "• " + e.text;
+                        wrap: word-wrap;
+                        font-size: Theme.font-small;
+                        font-italic: true;
+                        color: Theme.muted;
+                    }
+                    if e.kind == 3: ProposalCard {
+                        text: e.text;
+                        state: e.state;
+                        answer(ok) => { root.confirm(e.proposal-id, ok); }
+                    }
+                    if e.kind == 4: Text {
+                        text: "⚠ " + e.text;
+                        wrap: word-wrap;
+                        font-size: Theme.font;
+                        color: Theme.danger;
+                    }
+                    if e.kind == 5: Text {
+                        text: e.text;
+                        wrap: word-wrap;
+                        font-size: Theme.font-small;
+                        color: Theme.muted;
+                        horizontal-alignment: center;
+                    }
+                    if e.kind == 6: UsageLimitCard {
+                        manage => { root.manage-usage(); }
+                    }
+                }
+                if root.busy: Text {
+                    text: root.waiting ? "En attente de votre réponse…" : "L'assistant réfléchit…";
+                    font-size: Theme.font-small;
+                    font-italic: true;
+                    color: Theme.muted;
+                }
+            }
+        }
+        // Près de la zone de saisie : le forfait ChatGPT est utilisé (recommandations d'OpenAI).
+        if root.plan != 0: Rectangle {
+            border-radius: 8px;
+            background: root.plan == 2 ? Theme.warning-bg : Theme.surface;
+            border-width: 1px;
+            border-color: root.plan == 2 ? Theme.warning-border : Theme.border;
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 6px;
+                padding-top: 5px;
+                padding-bottom: 5px;
+                spacing: 8px;
+                Text {
+                    text: root.plan == 2 ? "Limite d'utilisation atteinte" : "Utilise le forfait ChatGPT";
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    font-size: Theme.font-small;
+                    font-weight: root.plan == 2 ? 600 : 500;
+                    color: root.plan == 2 ? Theme.danger : Theme.text;
+                }
+                ActionButton {
+                    text: "Gérer l'utilisation";
+                    primary: root.plan == 2;
+                    horizontal-stretch: 0;
+                    clicked => { root.manage-usage(); }
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            input := LineEdit {
+                placeholder-text: root.placeholder;
+                font-size: Theme.font;
+                enabled: !root.busy;
+                accepted(text) => {
+                    if (text != "") {
+                        root.send(text);
+                        self.text = "";
+                    }
+                }
+            }
+            if !root.busy: ActionButton {
+                text: "Envoyer";
+                primary: true;
+                clicked => {
+                    if (input.text != "") {
+                        root.send(input.text);
+                        input.text = "";
+                    }
+                }
+            }
+            if root.busy: ActionButton {
+                text: "Arrêter";
+                clicked => { root.stop(); }
+            }
+        }
+    }
+}

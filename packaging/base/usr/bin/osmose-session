@@ -1,0 +1,48 @@
+#!/bin/sh
+# Session graphique Osmose : lancée par xrdp (/etc/xrdp/startwm.sh) dans le serveur
+# Xorg de la session (xorgxrdp). Ordre :
+#   1. environnement transmis au gestionnaire systemd utilisateur et à D-Bus ;
+#   2. préférences du bureau (ressources X) ;
+#   3. agent osmosed (unité systemd utilisateur, sinon activation D-Bus) ;
+#   4. openbox, qui lance le panneau tint2 et osmose-shell --daemon au démarrage.
+
+export XDG_CURRENT_DESKTOP="${XDG_CURRENT_DESKTOP:-Osmose}"
+export XDG_SESSION_DESKTOP="${XDG_SESSION_DESKTOP:-osmose}"
+export XDG_SESSION_TYPE=x11
+export DESKTOP_SESSION=osmose
+# Pas de bus d'accessibilité (économise de la mémoire sur un petit VPS).
+export NO_AT_BRIDGE=1
+export GTK_A11Y=none
+: "${XDG_CONFIG_HOME:=$HOME/.config}"
+export XDG_CONFIG_HOME
+
+if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && [ -n "${XDG_RUNTIME_DIR:-}" ] && [ -S "$XDG_RUNTIME_DIR/bus" ]; then
+    export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+fi
+
+if command -v dbus-update-activation-environment >/dev/null 2>&1; then
+    dbus-update-activation-environment --systemd \
+        DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE \
+        DESKTOP_SESSION NO_AT_BRIDGE GTK_A11Y >/dev/null 2>&1 || true
+fi
+
+# Première session : préférences par défaut (panneau, thème, DPI) pour l'utilisateur.
+if [ ! -e "$XDG_CONFIG_HOME/osmose/desktop.env" ] && [ -x /usr/libexec/osmose/apply-desktop ]; then
+    /usr/libexec/osmose/apply-desktop >/dev/null 2>&1 || true
+fi
+
+# Réglages X propres à l'utilisateur (Xft.dpi…), écrits par apply-desktop.
+if [ -r "$XDG_CONFIG_HOME/osmose/Xresources" ]; then
+    xrdb -nocpp -merge "$XDG_CONFIG_HOME/osmose/Xresources" 2>/dev/null || true
+fi
+# Pas d'économiseur d'écran ni de DPMS dans une session distante.
+xset s off -dpms 2>/dev/null || true
+# Fond uni (pas d'image : rien à charger ni à transmettre).
+xsetroot -solid '#33475b' 2>/dev/null || true
+
+# Agent IA de session (sinon démarré à la demande par activation D-Bus).
+if systemctl --user cat osmosed.service >/dev/null 2>&1; then
+    systemctl --user start osmosed.service >/dev/null 2>&1 || true
+fi
+
+exec openbox --startup /usr/libexec/osmose/session-autostart

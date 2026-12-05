@@ -1,0 +1,8 @@
+# Formulaires d'issue. Les vulnérabilités ne passent jamais par une issue publique.
+blank_issues_enabled: false
+contact_links:
+  - name: Signaler une vulnérabilité (en privé)
+    url: https://github.com/osaighi/osmose/security/advisories/new
+    about: >-
+      Signalement privé par l'onglet Security du dépôt. Ne publiez jamais une vulnérabilité dans
+      une issue (voir SECURITY.md).

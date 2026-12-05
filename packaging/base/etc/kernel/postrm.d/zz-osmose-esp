@@ -1,0 +1,3 @@
+#!/bin/sh
+# Osmose : retire le noyau désinstallé de la partition EFI et met à jour le menu grub.
+exec /usr/libexec/osmose/update-esp --removed "$1"

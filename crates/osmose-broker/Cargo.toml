@@ -1,0 +1,32 @@
+[package]
+name = "osmose-broker"
+description = "Osmose : service D-Bus système (root) qui exécute les actions validées, autorisées par polkit et journalisées"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "osmose-broker"
+path = "src/main.rs"
+
+[dependencies]
+osmose-proto.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+zbus.workspace = true
+toml.workspace = true
+regex.workspace = true
+tempfile.workspace = true
+sha2.workspace = true
+nix = { workspace = true, features = ["signal", "fs"] }
+qrcode = { workspace = true, features = ["std", "svg"] }
+
+[dev-dependencies]
+tempfile.workspace = true

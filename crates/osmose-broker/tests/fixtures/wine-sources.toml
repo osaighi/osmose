@@ -1,0 +1,26 @@
+# Fixture de test (format de /usr/share/osmose/wine-sources.toml, voir docs/architecture.md).
+# Les URL et empreintes ci-dessous sont fictives.
+
+[amd64]
+method = "apt"
+packages = ["wine", "wine64", "wine32:i386", "bubblewrap"]
+foreign_architectures = ["i386"]
+
+[arm64]
+method = "archive"
+packages = ["bubblewrap"]
+
+[arm64.archive]
+url = "https://downloads.example.org/hangover/hangover_10.0_arm64.tar"
+sha256 = "0000000000000000000000000000000000000000000000000000000000000003"
+max_bytes = 268435456
+
+[[arm64.archive.members]]
+name = "hangover-wine_10.0~trixie_arm64.deb"
+sha256 = "0000000000000000000000000000000000000000000000000000000000000001"
+package = "hangover-wine"
+
+[[arm64.archive.members]]
+name = "hangover-libarm64ecfex_10.0_arm64.deb"
+sha256 = "0000000000000000000000000000000000000000000000000000000000000002"
+package = "hangover-libarm64ecfex"

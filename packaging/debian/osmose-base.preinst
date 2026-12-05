@@ -1,0 +1,69 @@
+#!/bin/sh
+# preinst du paquet « osmose-base ».
+#
+# Ces fichiers appartiennent à d'autres paquets (xrdp, nftables, openbox, tint2) et
+# ne proposent pas de mécanisme de fragments (« drop-in ») utilisable : on les
+# détourne avec dpkg-divert pour livrer les nôtres comme conffiles. Les versions
+# Debian restent disponibles sous « <fichier>.distrib » et sont mises à jour par
+# leurs paquets sans écraser la configuration d'Osmose.
+#
+# Deux pièges de dpkg, couverts par scripts/test-static.sh (base dpkg jetable) :
+#
+# 1. Paquet propriétaire DÉPAQUETÉ mais pas encore CONFIGURÉ (construction de l'image :
+#    un seul « apt-get install ») : son conffile attend sous « <fichier>.dpkg-new », que
+#    « dpkg-divert --rename » ne déplace pas et que notre propre « <fichier>.dpkg-new »
+#    écraserait (version Debian perdue, empreinte « newconffile » dans le statut). On le
+#    déplace vers « <fichier>.distrib.dpkg-new », là où dpkg le cherchera.
+#
+# 2. Paquet propriétaire déjà CONFIGURÉ (osmose-base installé sur un système existant) :
+#    dpkg donne à notre conffile l'empreinte de celui du propriétaire. Si le fichier
+#    était renommé (--rename), il passerait pour « supprimé par l'administrateur » et
+#    notre version ne serait jamais installée (question, ou conservation de l'absence).
+#    On détourne donc SANS renommer et on COPIE l'original en « .distrib » : le fichier
+#    en place garde l'empreinte attendue et dpkg le remplace par le nôtre à la
+#    configuration (s'il avait été modifié localement, dpkg pose la question habituelle).
+set -e
+
+DIVERTED="/etc/nftables.conf
+/etc/xrdp/xrdp.ini
+/etc/xrdp/sesman.ini
+/etc/xrdp/startwm.sh
+/etc/xdg/openbox/rc.xml
+/etc/xdg/openbox/menu.xml
+/etc/xdg/tint2/tint2rc"
+
+# DPKG_ROOT : installation dans une autre racine (dpkg --root, sans chroot).
+R=${DPKG_ROOT:-}
+
+divert() {
+    f=$1
+    owner=$(dpkg-divert --listpackage "$f")
+    if [ "$owner" = osmose-base ]; then
+        return 0
+    fi
+    dpkg-divert --package osmose-base --add --no-rename --divert "$f.distrib" "$f" >/dev/null
+    # Version installée du propriétaire (piège 2) : copie, l'original reste en place.
+    if [ -e "$R$f" ] && [ ! -e "$R$f.distrib" ]; then
+        cp -a "$R$f" "$R$f.distrib"
+    fi
+    # Conffile du propriétaire en attente de configuration (piège 1).
+    if [ -e "$R$f.dpkg-new" ] && [ ! -e "$R$f.distrib.dpkg-new" ]; then
+        mv -f "$R$f.dpkg-new" "$R$f.distrib.dpkg-new"
+    fi
+}
+
+case "$1" in
+    install|upgrade)
+        for f in $DIVERTED; do
+            divert "$f"
+        done
+        ;;
+    abort-upgrade)
+        ;;
+    *)
+        echo "preinst appelé avec un argument inconnu « $1 »" >&2
+        exit 1
+        ;;
+esac
+
+exit 0

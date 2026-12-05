@@ -1,0 +1,101 @@
+#!/bin/sh
+# Osmose : premier mot de passe du compte (bureau à distance RDP et sudo).
+#
+# Usage : sudo osmose-passwd        (aucun argument)
+#
+# Le compte créé par cloud-init n'a pas de mot de passe (connexion SSH par clé) et sudo
+# en exige un : /etc/sudoers.d/50-osmose autorise les membres d'osmose-admin à lancer
+# CE script sans mot de passe. Il n'agit que sur le compte qui l'appelle (SUDO_UID) et
+# seulement tant que ce compte n'a encore aucun mot de passe (champ de /etc/shadow fait
+# uniquement de « ! » et « * », ou vide). Dès qu'un mot de passe existe, il refuse :
+# un programme lancé dans la session (application Windows, etc.) ne peut donc pas s'en
+# servir pour changer le mot de passe et obtenir root. Changement ultérieur : passwd.
+#
+# Le mot de passe est lu sur l'entrée standard (sans écho sur un terminal), deux fois,
+# puis transmis à chpasswd par un tube (jamais en argument).
+set -u
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+umask 077
+
+MIN_LEN=10
+MAX_LEN=256
+
+die() { printf 'osmose-passwd : %s\n' "$1" >&2; exit "${2:-1}"; }
+
+[ $# -eq 0 ] || die "aucun argument attendu (usage : sudo osmose-passwd)" 2
+[ "$(id -u)" = 0 ] || die "à lancer avec sudo : sudo osmose-passwd"
+
+uid=${SUDO_UID:-}
+case "$uid" in
+    '' | *[!0-9]*) die "à lancer avec sudo depuis le compte à configurer : sudo osmose-passwd" ;;
+esac
+if [ "$uid" -lt 1000 ] || [ "$uid" -ge 60000 ]; then
+    die "compte non pris en charge (uid $uid)"
+fi
+
+entry=$(getent passwd "$uid") || die "compte introuvable (uid $uid)"
+user=${entry%%:*}
+case "$user" in
+    '' | -* | *[!a-z0-9_.-]*) die "nom de compte non pris en charge" ;;
+esac
+
+# Un seul appel à la fois (vérification puis écriture).
+exec 9>/run/osmose-passwd.lock || die "verrou impossible"
+flock -w 30 9 || die "une autre définition de mot de passe est en cours"
+
+shadow=$(getent shadow "$user") || die "entrée shadow introuvable pour $user"
+field=$(printf '%s\n' "$shadow" | cut -d: -f2)
+case "$field" in
+    *[!!*]*)
+        die "le compte $user a déjà un mot de passe : changez-le avec « passwd »."
+        ;;
+esac
+
+read_secret() { # read_secret <invite> : une ligne de l'entrée standard, sans écho sur un terminal
+    printf '%s' "$1" >&2
+    if [ -t 0 ]; then
+        saved=$(stty -g) || return 1
+        stty -echo || return 1
+        IFS= read -r line
+        rc=$?
+        stty "$saved"
+        printf '\n' >&2
+    else
+        IFS= read -r line
+        rc=$?
+    fi
+    return "$rc"
+}
+
+printf 'Mot de passe du compte « %s » : bureau à distance (RDP) et sudo.\n' "$user" >&2
+read_secret "Nouveau mot de passe ($MIN_LEN caractères au moins) : " || die "lecture interrompue"
+pw=$line
+read_secret "Confirmez le mot de passe : " || { pw=; die "lecture interrompue"; }
+confirm=$line
+line=
+
+if [ "$pw" != "$confirm" ]; then
+    pw=''
+    confirm=''
+    die "les deux saisies diffèrent ; mot de passe inchangé."
+fi
+confirm=
+len=${#pw}
+if [ "$len" -lt "$MIN_LEN" ] || [ "$len" -gt "$MAX_LEN" ]; then
+    pw=
+    die "le mot de passe doit compter de $MIN_LEN à $MAX_LEN caractères ; mot de passe inchangé."
+fi
+case "$pw" in
+    *[[:cntrl:]]*) pw=; die "caractères de contrôle interdits ; mot de passe inchangé." ;;
+esac
+
+# printf est une commande interne : le mot de passe n'apparaît dans aucune liste de processus.
+if printf '%s:%s\n' "$user" "$pw" | chpasswd; then
+    pw=
+    printf 'Mot de passe défini pour « %s ». Pour le changer plus tard : passwd\n' "$user" >&2
+    logger -t osmose-passwd -p authpriv.notice "mot de passe initial défini pour $user" 2>/dev/null || true
+    exit 0
+fi
+pw=
+die "chpasswd a échoué ; mot de passe inchangé."

@@ -1,0 +1,20 @@
+# Osmose : configuration du système (paquet osmose-base, fichier de configuration dpkg).
+# Lu par osmose-broker ([remote]) et osmose-winrun ([wine]). Doit appartenir à root et ne
+# pas être modifiable par le groupe ni par les autres (mode 0644). Toutes les clés sont
+# facultatives : sans clé, la valeur par défaut indiquée en commentaire s'applique.
+
+[remote]
+# Adresse publique écrite dans les fichiers de connexion WireGuard des nouveaux appareils
+# (« osm remote add-device »), à définir si l'adresse détectée ne convient pas (VPS derrière
+# un NAT, nom de domaine…). Formes acceptées : nom, IPv4 ou [IPv6], suivis ou non de :port
+# (51820 par défaut).
+# endpoint = "vps.example.org:51820"
+
+[wine]
+# Bac à sable bubblewrap autour de chaque processus Wine lancé par osmose-winrun : un
+# programme Windows ne voit ni vos clés SSH, ni vos identifiants IA, ni la configuration
+# d'Osmose, et ne peut pas modifier vos fichiers de démarrage (~/.bashrc, ~/.profile…).
+# Le désactiver (sandbox = false) donne à tout programme Windows l'accès complet à votre
+# compte. Le réglage n'est pris en compte que si ce fichier appartient à root et n'est
+# modifiable ni par le groupe ni par les autres.
+# sandbox = true

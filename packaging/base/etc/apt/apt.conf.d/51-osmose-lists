@@ -1,0 +1,17 @@
+// Osmose : listes et caches APT compacts (budget disque d'un petit VPS) (osmose-base).
+// Sans ces réglages, un premier « apt-get update » ajoute ~200 Mio sur / (listes
+// décompressées, traductions, deux caches binaires).
+//
+// Listes conservées compressées (Packages ~56 Mo décompressé), au format xz téléchargé
+// (~10 Mo) plutôt que recompressées en lz4 par défaut (~21 Mo). Coût : ~0,5 s de plus
+// pour reconstruire pkgcache.bin (après apt-get update ou une installation).
+Acquire::GzipIndexes "true";
+Acquire::IndexTargets::deb::Packages::KeepCompressedAs "xz";
+// Pas de traductions des descriptions (Translation-en ~35 Mo, Translation-fr ~15 Mo) :
+// les descriptions courtes de Packages suffisent (apt-cache search, osmosed).
+Acquire::Languages "none";
+// Pas de cache intermédiaire des sources (~48 Mo) : seul pkgcache.bin (~43 Mo) est gardé ;
+// sans lui, chaque commande apt relirait les listes (~6 fois plus lent).
+Dir::Cache::srcpkgcache "";
+// Paquets téléchargés effacés après une installation réussie (apt-get compris).
+APT::Keep-Downloaded-Packages "false";

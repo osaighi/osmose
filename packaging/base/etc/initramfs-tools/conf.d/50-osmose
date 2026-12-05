@@ -1,0 +1,4 @@
+# Osmose : pas d'hibernation (swap zram uniquement). initrd compressé en xz
+# (xz-utils est présent ; zstd ne l'est pas dans l'image).
+RESUME=none
+COMPRESS=xz

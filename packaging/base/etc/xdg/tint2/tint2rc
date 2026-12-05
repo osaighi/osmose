@@ -1,0 +1,152 @@
+# Osmose : panneau tint2 par défaut (osmose-base, remplace /etc/xdg/tint2/tint2rc ;
+# la version Debian est conservée sous tint2rc.distrib). Thème clair.
+# Les préférences de l'utilisateur (thème, taille du texte, favoris) produisent
+# ~/.config/tint2/tint2rc (/usr/libexec/osmose/apply-desktop).
+
+#-------------------------------------
+# Fonds (numérotés à partir de 1 dans l'ordre)
+# 1 : panneau
+rounded = 0
+border_width = 1
+border_sides = T
+background_color = #f4f5f7 100
+border_color = #d0d4da 100
+
+# 2 : tâche
+rounded = 4
+border_width = 0
+background_color = #000000 0
+border_color = #000000 0
+background_color_hover = #e3e7ec 100
+border_color_hover = #000000 0
+background_color_pressed = #cfd7e1 100
+border_color_pressed = #000000 0
+
+# 3 : tâche active
+rounded = 4
+border_width = 1
+background_color = #dbe7f7 100
+border_color = #1f6feb 100
+
+# 4 : bouton Osmose
+rounded = 4
+border_width = 0
+background_color = #1f6feb 100
+border_color = #1f6feb 100
+background_color_hover = #3b82f6 100
+border_color_hover = #3b82f6 100
+background_color_pressed = #1558c0 100
+border_color_pressed = #1558c0 100
+
+#-------------------------------------
+# Panneau
+panel_items = PLTSC
+panel_size = 100% 34
+panel_margin = 0 0
+panel_padding = 4 3 6
+panel_background_id = 1
+wm_menu = 1
+panel_dock = 0
+panel_position = bottom center horizontal
+panel_layer = top
+panel_monitor = all
+panel_shrink = 0
+autohide = 0
+strut_policy = follow_size
+panel_window_name = tint2
+disable_transparency = 1
+mouse_effects = 1
+font_shadow = 0
+mouse_hover_icon_asb = 100 0 10
+mouse_pressed_icon_asb = 100 0 0
+
+#-------------------------------------
+# Bouton de l'assistant
+button = new
+button_text = Osmose
+button_tooltip = Assistant Osmose (Super+Espace)
+button_lclick_command = osmose-shell --toggle
+button_font = DejaVu Sans Bold 9
+button_font_color = #ffffff 100
+button_padding = 10 2
+button_background_id = 4
+button_centered = 1
+button_max_icon_size = 0
+
+#-------------------------------------
+# Lanceurs (favoris)
+launcher_padding = 4 2 6
+launcher_background_id = 0
+launcher_icon_background_id = 0
+launcher_icon_size = 22
+launcher_icon_asb = 100 0 0
+launcher_icon_theme_override = 0
+startup_notifications = 1
+launcher_tooltip = 1
+launcher_item_app = pcmanfm.desktop
+launcher_item_app = lxterminal.desktop
+
+#-------------------------------------
+# Barre des tâches
+taskbar_mode = single_desktop
+taskbar_hide_if_empty = 0
+taskbar_padding = 2 0 4
+taskbar_background_id = 0
+taskbar_active_background_id = 0
+taskbar_name = 0
+taskbar_hide_inactive_tasks = 0
+taskbar_hide_different_monitor = 0
+taskbar_always_show_all_desktop_tasks = 0
+taskbar_distribute_size = 1
+taskbar_sort_order = none
+task_align = left
+task_icon = 1
+task_text = 1
+task_centered = 0
+task_maximum_size = 220 28
+task_padding = 6 2 6
+task_font = DejaVu Sans 9
+task_font_color = #1d2430 100
+task_active_font_color = #0b1b33 100
+task_iconified_font_color = #6b7380 100
+task_icon_asb = 100 0 0
+task_active_icon_asb = 100 0 0
+task_iconified_icon_asb = 70 0 0
+task_background_id = 2
+task_active_background_id = 3
+task_iconified_background_id = 2
+task_tooltip = 1
+mouse_left = toggle_iconify
+mouse_middle = none
+mouse_right = close
+mouse_scroll_up = toggle
+mouse_scroll_down = iconify
+
+#-------------------------------------
+# Zone de notification
+systray_padding = 4 2 4
+systray_background_id = 0
+systray_sort = ascending
+systray_icon_size = 20
+systray_icon_asb = 100 0 0
+systray_monitor = 1
+
+#-------------------------------------
+# Horloge
+time1_format = %H:%M
+time2_format = %a %d %b
+time1_font = DejaVu Sans Bold 9
+time2_font = DejaVu Sans 8
+clock_font_color = #1d2430 100
+clock_padding = 8 0
+clock_background_id = 0
+clock_tooltip = %A %d %B %Y
+
+#-------------------------------------
+# Infobulles
+tooltip_show_timeout = 0.5
+tooltip_hide_timeout = 0.1
+tooltip_padding = 6 4
+tooltip_background_id = 1
+tooltip_font = DejaVu Sans 9
+tooltip_font_color = #1d2430 100

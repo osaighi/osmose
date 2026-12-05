@@ -1,0 +1,17 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=Applications Windows (Osmose)
+Name[en]=Windows applications (Osmose)
+GenericName=Lanceur de programmes Windows
+GenericName[en]=Windows program launcher
+Comment=Ouvre un programme Windows dans son propre environnement Wine (installé à la demande)
+Comment[en]=Opens a Windows program in its own Wine environment (installed on demand)
+Exec=osmose-winrun run %f
+TryExec=osmose-winrun
+Icon=application-x-executable
+Terminal=false
+NoDisplay=true
+StartupNotify=false
+Categories=System;Emulator;
+MimeType=application/x-ms-dos-executable;application/x-msdownload;application/vnd.microsoft.portable-executable;application/x-msdos-program;application/x-msi;application/x-ms-shortcut;application/x-bat;

@@ -1,0 +1,3 @@
+Osmose — administration : ssh osmose@\4  (clé SSH du VPS)
+Bureau à distance : « osm remote add-device <nom> » puis RDP sur 10.77.0.1 via WireGuard.
+

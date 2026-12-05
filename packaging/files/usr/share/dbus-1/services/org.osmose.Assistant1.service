@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=org.osmose.Assistant1
+Exec=/usr/bin/osmosed
+SystemdService=osmosed.service

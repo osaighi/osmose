@@ -1,0 +1,32 @@
+// Thème d'Osmose (clair/sombre, échelle de police issue du profil).
+
+export global Theme {
+    in property <bool> dark: false;
+    in property <float> scale: 1.0;
+
+    out property <color> bg: dark ? #16191f : #eef1f5;
+    out property <color> surface: dark ? #222731 : #ffffff;
+    out property <color> surface-alt: dark ? #2b313d : #f4f6f9;
+    out property <color> text: dark ? #e7eaf0 : #1c2333;
+    out property <color> muted: dark ? #9aa4b5 : #5a6578;
+    out property <color> border: dark ? #3a4250 : #d5dbe5;
+    out property <color> accent: dark ? #7aa7ff : #2459c9;
+    out property <color> accent-text: #ffffff;
+    out property <color> accent-soft: dark ? #24365c : #e3ecff;
+    out property <color> user-bubble: dark ? #2d4b80 : #dce8ff;
+    out property <color> danger: dark ? #ff8a80 : #b3261e;
+    out property <color> success: dark ? #7fd18b : #1e7b34;
+    out property <color> warning-bg: dark ? #3d3420 : #fff6dd;
+    out property <color> warning-border: dark ? #6b5a2e : #e9cf86;
+    // Identité « ChatGPT » (texte seul, comme les boutons noir/blanc des recommandations
+    // d'OpenAI ; aucun logo n'est fourni avec une licence de redistribution).
+    out property <color> chatgpt-bg: dark ? #ffffff : #0d0d0d;
+    out property <color> chatgpt-hover: dark ? #e6e6e6 : #2f2f2f;
+    out property <color> chatgpt-text: dark ? #0d0d0d : #ffffff;
+
+    out property <length> font: 14px * scale;
+    out property <length> font-small: 12px * scale;
+    out property <length> font-title: 26px * scale;
+    out property <length> font-heading: 18px * scale;
+    out property <length> radius: 10px;
+}

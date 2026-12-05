@@ -1,0 +1,224 @@
+#!/bin/sh
+# Osmose : met à jour la partition système EFI (ESP) après une mise à jour du noyau.
+#
+# L'image démarre avec grub installé sur l'ESP ; grub ne lit que l'ESP (FAT) et charge
+# les noyaux depuis /osmose-vps/ (menu /grub/grub.cfg). Les paquets Debian installent,
+# eux, les noyaux dans /boot (partition racine). Ce script, appelé par les crochets
+# /etc/kernel/postinst.d, /etc/kernel/postrm.d et /etc/initramfs/post-update.d :
+#   1. monte l'ESP du disque racine (si elle n'est pas déjà montée) ;
+#   2. copie chaque /boot/vmlinuz-<version> + /boot/initrd.img-<version> dans
+#      /osmose-vps/<version>/ (vmlinuz, initrd.img) ;
+#   3. supprime les noyaux désinstallés (jamais celui en cours d'exécution) ;
+#   4. régénère /grub/grub.cfg (noyau le plus récent par défaut, le précédent en secours)
+#      en conservant la ligne de commande du noyau actuelle.
+#
+# Usage : update-esp [--removed <version>]
+# Sans effet hors d'un système démarré (construction d'image, chroot).
+set -u
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+umask 022
+
+TOKEN=osmose-vps
+ESP_TYPE=c12a7328-f81f-11d2-ba4b-00a0c93ec93b
+REMOVED=
+
+log() { printf 'osmose-update-esp : %s\n' "$*" >&2; }
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --removed)
+            [ $# -ge 2 ] || { log "option --removed sans valeur"; exit 2; }
+            REMOVED=$2
+            shift 2
+            ;;
+        *)
+            # Arguments des crochets du noyau (version, chemin de l'image) : ignorés,
+            # l'état complet est resynchronisé à chaque appel.
+            shift
+            ;;
+    esac
+done
+
+valid_kver() {
+    case "$1" in
+        '' | *[!A-Za-z0-9._+~-]* | .*) return 1 ;;
+    esac
+    return 0
+}
+
+if [ -n "$REMOVED" ] && ! valid_kver "$REMOVED"; then
+    log "version invalide : $REMOVED"
+    exit 2
+fi
+
+# Construction d'image, chroot ou dpkg --root : rien à faire.
+if [ -n "${DPKG_ROOT:-}" ] || [ ! -d /run/systemd/system ]; then
+    log "système non démarré : ESP non mise à jour"
+    exit 0
+fi
+if [ "$(id -u)" -ne 0 ]; then
+    log "doit être exécuté en root"
+    exit 1
+fi
+
+find_esp() {
+    src=$(findmnt -no SOURCE / 2>/dev/null) || return 1
+    src=${src%%\[*}
+    disk=$(lsblk -dno PKNAME "$src" 2>/dev/null | head -n 1)
+    [ -n "$disk" ] || return 1
+    lsblk -lnpo NAME,PARTTYPE "/dev/$disk" 2>/dev/null |
+        awk -v t="$ESP_TYPE" 'tolower($2) == t { print $1; exit }'
+}
+
+ESP_DEV=$(find_esp)
+if [ -z "$ESP_DEV" ]; then
+    log "aucune partition EFI trouvée sur le disque racine : rien à faire"
+    exit 0
+fi
+
+MNT=$(findmnt -rno TARGET "$ESP_DEV" 2>/dev/null | head -n 1)
+OWN_MOUNT=
+if [ -z "$MNT" ]; then
+    MNT=$(mktemp -d /run/osmose-esp.XXXXXX) || exit 1
+    if ! mount -t vfat -o rw,nosuid,nodev,noexec,umask=0077 "$ESP_DEV" "$MNT"; then
+        rmdir "$MNT"
+        log "impossible de monter $ESP_DEV"
+        exit 1
+    fi
+    OWN_MOUNT=1
+fi
+# shellcheck disable=SC2317 # appelée par trap
+cleanup() {
+    if [ -n "$OWN_MOUNT" ]; then
+        sync
+        umount "$MNT" 2>/dev/null || umount -l "$MNT" 2>/dev/null || true
+        rmdir "$MNT" 2>/dev/null || true
+    fi
+}
+trap cleanup EXIT
+trap 'exit 1' INT TERM HUP
+
+DIR=$MNT/$TOKEN
+CFG=$MNT/grub/grub.cfg
+RUNNING=$(uname -r)
+
+copy_if_changed() {
+    if [ -f "$2" ] && cmp -s "$1" "$2"; then
+        return 0
+    fi
+    cp "$1" "$2.new" || { rm -f "$2.new"; return 1; }
+    mv -f "$2.new" "$2"
+}
+
+installed() {
+    # Fichier livré par chaque paquet linux-image (supprimé à la désinstallation).
+    [ "$1" != "$REMOVED" ] && [ -e "/usr/lib/modules/$1/modules.builtin" ]
+}
+
+sync_kernels() {
+    mkdir -p "$DIR" || return 1
+    for k in /boot/vmlinuz-*; do
+        [ -f "$k" ] || continue
+        kver=${k#/boot/vmlinuz-}
+        valid_kver "$kver" || continue
+        installed "$kver" || continue
+        initrd=/boot/initrd.img-$kver
+        if [ ! -f "$initrd" ]; then
+            log "pas d'initrd pour $kver : ignoré pour l'instant"
+            continue
+        fi
+        mkdir -p "$DIR/$kver" || return 1
+        copy_if_changed "$k" "$DIR/$kver/vmlinuz" || return 1
+        copy_if_changed "$initrd" "$DIR/$kver/initrd.img" || return 1
+        # Anciennes dispositions (image construite par mkosi) : remplacées.
+        rm -f "$DIR/initrd.img-$kver" "$DIR/$kver/kernel-modules.initrd"
+    done
+    for d in "$DIR"/*/; do
+        [ -d "$d" ] || continue
+        kver=$(basename "$d")
+        valid_kver "$kver" || continue
+        if [ "$kver" != "$RUNNING" ] && ! installed "$kver"; then
+            log "suppression du noyau désinstallé $kver"
+            rm -rf "${DIR:?}/$kver"
+            rm -f "$DIR/initrd.img-$kver"
+        fi
+    done
+}
+
+# Ligne de commande actuelle : celle du menu existant, sinon /proc/cmdline.
+valid_cmdline() {
+    case "$1" in
+        '' | *[!A-Za-z0-9\ =,._:/+@-]*) return 1 ;;
+    esac
+    case "$1" in
+        *root=*) return 0 ;;
+    esac
+    return 1
+}
+
+current_cmdline() {
+    line=
+    if [ -f "$CFG" ]; then
+        line=$(awk '$1 == "linux" { $1 = ""; $2 = ""; sub(/^ +/, ""); print; exit }' "$CFG")
+    fi
+    if ! valid_cmdline "$line"; then
+        line=$(tr -s ' ' < /proc/cmdline | tr ' ' '\n' | grep -v -e '^BOOT_IMAGE=' -e '^initrd=' | tr '\n' ' ')
+        line=${line% }
+    fi
+    valid_cmdline "$line" || return 1
+    printf '%s\n' "$line"
+}
+
+write_grub_cfg() {
+    cmdline=$(current_cmdline) || { log "ligne de commande du noyau introuvable ou invalide"; return 1; }
+    versions=
+    for d in "$DIR"/*/; do
+        [ -f "${d}vmlinuz" ] || continue
+        kver=$(basename "$d")
+        valid_kver "$kver" || continue
+        versions="$versions$kver
+"
+    done
+    if command -v linux-version >/dev/null 2>&1; then
+        sorted=$(printf '%s' "$versions" | linux-version sort --reverse)
+    else
+        sorted=$(printf '%s' "$versions" | sort -rV)
+    fi
+    [ -n "$sorted" ] || { log "aucun noyau sur l'ESP"; return 1; }
+
+    mkdir -p "$MNT/grub" || return 1
+    tmp=$CFG.new
+    {
+        echo "# Généré par /usr/libexec/osmose/update-esp : ne pas modifier."
+        echo "set timeout=0"
+        echo "set default=0"
+        echo "set fallback=1"
+        for kver in $sorted; do
+            if [ -f "$DIR/$kver/initrd.img" ]; then
+                initrd=/$TOKEN/$kver/initrd.img
+            elif [ -f "$DIR/initrd.img-$kver" ]; then
+                initrd=/$TOKEN/initrd.img-$kver
+            else
+                continue
+            fi
+            echo "menuentry \"Osmose ($kver)\" {"
+            echo "    linux /$TOKEN/$kver/vmlinuz $cmdline"
+            echo "    initrd $initrd"
+            echo "}"
+        done
+    } > "$tmp" || { rm -f "$tmp"; return 1; }
+    grep -q '^menuentry' "$tmp" || { rm -f "$tmp"; log "aucune entrée de menu valide"; return 1; }
+    mv -f "$tmp" "$CFG"
+}
+
+if ! sync_kernels; then
+    log "échec de la copie des noyaux sur l'ESP ($ESP_DEV)"
+    exit 1
+fi
+if ! write_grub_cfg; then
+    log "échec de la mise à jour de $CFG"
+    exit 1
+fi
+log "ESP à jour ($ESP_DEV)"
+exit 0

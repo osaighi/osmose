@@ -1,0 +1,6 @@
+# Osmose : activation D-Bus du broker système (démarré par systemd à la demande).
+[D-BUS Service]
+Name=org.osmose.Broker1
+Exec=/usr/libexec/osmose/osmose-broker
+User=root
+SystemdService=osmose-broker.service

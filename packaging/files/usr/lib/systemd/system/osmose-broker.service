@@ -1,0 +1,55 @@
+# Osmose : broker système (org.osmose.Broker1, bus D-Bus système, root).
+#
+# Démarré à la demande par D-Bus (voir /usr/share/dbus-1/system-services/org.osmose.Broker1.service)
+# et arrêté de lui-même après 5 minutes d'inactivité pour libérer la mémoire. Pas de section
+# [Install] : le service n'est jamais lancé au démarrage.
+#
+# Durcissement : le broker exécute apt-get/dpkg, et donc les scripts de maintenance de
+# n'importe quel paquet installé à la demande de l'utilisateur. Seules les protections
+# compatibles avec ces scripts, wg et nft sont activées. Volontairement ABSENTES :
+#   ProtectSystem=          apt/dpkg écrivent dans /usr, /etc, /boot ;
+#   ProtectKernelModules=   les scripts des noyaux (depmod, update-initramfs) lisent /usr/lib/modules ;
+#   ProtectKernelTunables=  certains scripts appliquent des réglages sysctl ;
+#   PrivateDevices=, DevicePolicy=, ProtectClock=
+#                           grub/noyau accèdent aux disques (/dev/vda…) ; ProtectClock impose une
+#                           liste de périphériques autorisés ;
+#   RestrictSUIDSGID=       dpkg installe des binaires setuid (sudo, passwd…) ;
+#   MemoryDenyWriteExecute= les scripts peuvent lancer des environnements à JIT ;
+#   CapabilityBoundingSet=, SystemCallFilter=, RestrictNamespaces=
+#                           dpkg et les scripts de paquets ont besoin des pouvoirs root usuels ;
+#   PrivateNetwork=, IPAddressDeny=
+#                           apt et le téléchargement de Wine utilisent le réseau.
+# ProtectHome=read-only : rien dans /home n'est modifié par le broker (un script de paquet qui
+# voudrait y écrire échouerait : c'est voulu).
+
+[Unit]
+Description=Osmose : actions système (broker)
+Documentation=https://github.com/osaighi/osmose/blob/main/docs/architecture.md
+After=dbus.service
+
+[Service]
+Type=dbus
+BusName=org.osmose.Broker1
+ExecStart=/usr/libexec/osmose/osmose-broker
+SyslogIdentifier=osmose-broker
+# Relancé par D-Bus au prochain appel ; jamais de boucle de redémarrage.
+Restart=no
+# SIGTERM au seul processus principal : il cesse d'accepter des appels et laisse finir
+# l'action en cours (apt/dpkg ne doivent pas être interrompus). SIGKILL après le délai.
+KillMode=mixed
+TimeoutStopSec=20min
+UMask=0022
+
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=read-only
+ProtectControlGroups=yes
+ProtectKernelLogs=yes
+ProtectHostname=yes
+RestrictRealtime=yes
+LockPersonality=yes
+# amd64 : complété par osmose-broker.service.d/50-osmose-x86.conf (« native x86 ») pour les
+# programmes 32 bits des scripts de maintenance des paquets i386 (Wine 32 bits).
+SystemCallArchitectures=native
+# D-Bus (unix), apt/HTTPS (inet, inet6), wg et nft (netlink).
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK

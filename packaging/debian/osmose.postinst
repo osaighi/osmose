@@ -1,0 +1,52 @@
+#!/bin/sh
+# postinst du paquet « osmose » (binaires + fichiers D-Bus/polkit/systemd).
+set -e
+
+create_group() {
+    if ! getent group "$1" >/dev/null 2>&1; then
+        groupadd --system "$1"
+    fi
+}
+
+case "$1" in
+    configure)
+        # Groupes utilisés par polkit (actions modifiantes) et xrdp (sessions RDP).
+        create_group osmose-admin
+        create_group osmose-remote
+
+        install -d -m 0755 /var/lib/osmose
+
+        if [ -z "${DPKG_ROOT:-}" ] && [ -d /run/systemd/system ]; then
+            systemctl --system daemon-reload >/dev/null 2>&1 || true
+            # D-Bus relit sa configuration (politique et activation de org.osmose.Broker1).
+            systemctl reload dbus.service >/dev/null 2>&1 || true
+            # polkit : nouvelles actions et règles.
+            systemctl try-reload-or-restart polkit.service >/dev/null 2>&1 || true
+            # Un broker déjà actif doit reprendre le nouveau binaire.
+            systemctl try-restart osmose-broker.service >/dev/null 2>&1 || true
+            # Wine 32 bits (paquets i386, amd64) installé par une version précédente du broker,
+            # dont le filtre SystemCallArchitectures=native tuait les déclencheurs i386 : on les
+            # réactive (dpkg les traite à la fin de cette exécution ou à la suivante).
+            if [ "$(dpkg --print-architecture)" = amd64 ]; then
+                if dpkg-query -W -f '${Status}' libgdk-pixbuf-2.0-0:i386 2>/dev/null | grep -q ' installed$'; then
+                    dpkg-trigger --no-await /usr/lib/i386-linux-gnu/gdk-pixbuf-2.0/2.10.0/loaders >/dev/null 2>&1 || true
+                fi
+                if dpkg-query -W -f '${Status}' libglib2.0-0t64:i386 2>/dev/null | grep -q ' installed$'; then
+                    dpkg-trigger --no-await /usr/lib/i386-linux-gnu/gio/modules >/dev/null 2>&1 || true
+                fi
+            fi
+            # Formats binaires (lanceur Windows), s'il y en a.
+            if ls /usr/lib/binfmt.d/osmose*.conf >/dev/null 2>&1; then
+                systemctl try-restart systemd-binfmt.service >/dev/null 2>&1 || true
+            fi
+        fi
+        ;;
+    abort-upgrade|abort-remove|abort-deconfigure|triggered)
+        ;;
+    *)
+        echo "postinst appelé avec un argument inconnu « $1 »" >&2
+        exit 1
+        ;;
+esac
+
+exit 0

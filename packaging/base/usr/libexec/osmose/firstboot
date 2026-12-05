@@ -1,0 +1,224 @@
+#!/bin/sh
+# Osmose : premier démarrage (lancé par osmose-firstboot.service, en root).
+# Chaque étape est idempotente ; /var/lib/osmose/agent-host-id est écrit en dernier.
+# Les erreurs sont vérifiées explicitement (« set -e » est inopérant dans une
+# fonction appelée derrière « || »).
+set -u
+umask 022
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH LC_ALL=C.UTF-8
+
+STATE_DIR=/var/lib/osmose
+HOST_ID=$STATE_DIR/agent-host-id
+WG_DIR=$STATE_DIR/wireguard
+WG_KEY=$WG_DIR/server.key
+WG_PUB=$WG_DIR/server.pub
+WG_CONF=/etc/wireguard/wg0.conf
+WG_ADDR=10.77.0.1
+WG_PORT=51820
+XRDP_CERT=/etc/xrdp/cert.pem
+XRDP_KEY=/etc/xrdp/key.pem
+SSH_NFT=/etc/osmose/nftables.d/ssh.nft
+
+log() { printf 'osmose-firstboot: %s\n' "$*" >&2; }
+
+# write_file <chemin> <mode> [<propriétaire:groupe>] : écrit l'entrée standard de façon
+# atomique (fichier temporaire 0600 dans le même répertoire, puis renommage).
+write_file() {
+    tmp=$(mktemp "$1.XXXXXX") || return 1
+    if ! cat > "$tmp" || ! chmod "$2" "$tmp" || { [ -n "${3:-}" ] && ! chown "$3" "$tmp"; }; then
+        rm -f "$tmp"
+        return 1
+    fi
+    mv -f "$tmp" "$1" || { rm -f "$tmp"; return 1; }
+}
+
+# ------------------------------------------------------------- racine à la taille du disque
+# cloud-init (growpart + resizefs) le fait normalement ; repli si aucune source de
+# métadonnées n'a été trouvée.
+grow_root() {
+    command -v growpart >/dev/null 2>&1 || return 0
+    src=$(findmnt -n -o SOURCE / 2>/dev/null) || return 0
+    [ -b "$src" ] || return 0
+    name=$(basename "$(readlink -f "$src")")
+    [ -r "/sys/class/block/$name/partition" ] || return 0
+    part=$(cat "/sys/class/block/$name/partition")
+    disk=$(lsblk -n -o PKNAME "/dev/$name" 2>/dev/null | head -n1)
+    [ -n "$disk" ] && [ -b "/dev/$disk" ] || return 0
+    rc=0
+    out=$(growpart "/dev/$disk" "$part" 2>&1) || rc=$?
+    if [ "$rc" -eq 0 ]; then
+        log "partition racine agrandie : $out"
+        resize2fs "/dev/$name" >/dev/null 2>&1 || log "resize2fs a échoué"
+    elif [ "$rc" -ne 1 ]; then
+        log "growpart a échoué : $out"
+    fi
+}
+
+# ------------------------------------------------------------- clés propres à la machine
+ssh_host_keys() {
+    if ! ls /etc/ssh/ssh_host_*_key >/dev/null 2>&1; then
+        log "génération des clés d'hôte SSH"
+        ssh-keygen -A >/dev/null || return 1
+    fi
+}
+
+xrdp_rsa_keys() {
+    # Clés de la couche de sécurité RDP historique (non utilisée : TLS obligatoire),
+    # régénérées pour ne jamais partager celles de l'image.
+    if [ ! -e /etc/xrdp/rsakeys.ini ] && command -v xrdp-keygen >/dev/null 2>&1; then
+        (umask 077; xrdp-keygen xrdp auto >/dev/null 2>&1) || log "xrdp-keygen a échoué"
+        if getent passwd xrdp >/dev/null 2>&1 && [ -e /etc/xrdp/rsakeys.ini ]; then
+            chown xrdp /etc/xrdp/rsakeys.ini
+        fi
+    fi
+    if [ ! -e /etc/ssl/private/ssl-cert-snakeoil.key ] && command -v make-ssl-cert >/dev/null 2>&1; then
+        make-ssl-cert generate-default-snakeoil >/dev/null 2>&1 || true
+    fi
+}
+
+xrdp_certificate() {
+    # Certificat auto-signé ECDSA P-256 ; remplace les liens vers « snakeoil » posés
+    # par le paquet xrdp. Un certificat fourni par l'administrateur (fichier) est conservé.
+    if [ -f "$XRDP_KEY" ] && [ ! -L "$XRDP_KEY" ] && [ -f "$XRDP_CERT" ] && [ ! -L "$XRDP_CERT" ]; then
+        return 0
+    fi
+    command -v openssl >/dev/null 2>&1 || { log "openssl absent : certificat RDP non généré"; return 1; }
+    install -d -m 0755 /etc/xrdp || return 1
+    host=$(hostname 2>/dev/null | tr -cd 'A-Za-z0-9.-' | cut -c1-63)
+    [ -n "$host" ] || host=osmose
+    tmpdir=$(mktemp -d /etc/xrdp/.osmose-cert.XXXXXX) || return 1
+    if ! openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -sha256 -noenc \
+            -days 3650 -subj "/CN=$host" \
+            -addext "subjectAltName=DNS:$host,IP:$WG_ADDR" \
+            -addext "keyUsage=critical,digitalSignature" \
+            -addext "extendedKeyUsage=serverAuth" \
+            -keyout "$tmpdir/key.pem" -out "$tmpdir/cert.pem" >/dev/null 2>&1; then
+        rm -rf "$tmpdir"
+        log "échec de la génération du certificat RDP"
+        return 1
+    fi
+    group=root
+    getent group xrdp >/dev/null 2>&1 && group=xrdp
+    if ! chown "root:$group" "$tmpdir/key.pem" "$tmpdir/cert.pem" ||
+       ! chmod 0640 "$tmpdir/key.pem" "$tmpdir/cert.pem"; then
+        rm -rf "$tmpdir"
+        return 1
+    fi
+    rm -f "$XRDP_KEY" "$XRDP_CERT"
+    if ! mv -f "$tmpdir/key.pem" "$XRDP_KEY" || ! mv -f "$tmpdir/cert.pem" "$XRDP_CERT"; then
+        rm -rf "$tmpdir"
+        return 1
+    fi
+    rmdir "$tmpdir"
+    log "certificat RDP ECDSA P-256 généré"
+}
+
+wireguard() {
+    command -v wg >/dev/null 2>&1 || { log "wireguard-tools absent"; return 1; }
+    install -d -m 0755 "$STATE_DIR" || return 1
+    install -d -m 0700 "$WG_DIR" || return 1
+    if [ ! -s "$WG_KEY" ]; then
+        (umask 077; wg genkey > "$WG_KEY.tmp") || return 1
+        mv -f "$WG_KEY.tmp" "$WG_KEY" || return 1
+    fi
+    chmod 0600 "$WG_KEY" || return 1
+    pub=$(wg pubkey < "$WG_KEY") || return 1
+    printf '%s\n' "$pub" | write_file "$WG_PUB" 0644 || return 1
+    install -d -m 0700 /etc/wireguard || return 1
+    if [ ! -e "$WG_CONF" ]; then
+        key=$(cat "$WG_KEY") || return 1
+        {
+            echo "# Généré par osmose-firstboot ; régénéré par osmose-broker à chaque"
+            echo "# ajout ou révocation d'appareil (osm remote …). Ne pas modifier à la main."
+            echo "[Interface]"
+            echo "Address = $WG_ADDR/24"
+            echo "ListenPort = $WG_PORT"
+            printf 'PrivateKey = %s\n' "$key"
+        } | write_file "$WG_CONF" 0600 root:root || { unset key; return 1; }
+        unset key
+    fi
+    systemctl enable wg-quick@wg0.service >/dev/null 2>&1 || log "activation de wg-quick@wg0 impossible"
+    systemctl start --no-block wg-quick@wg0.service >/dev/null 2>&1 || true
+}
+
+nft_fragment() {
+    if [ ! -e "$SSH_NFT" ]; then
+        install -d -m 0755 "$(dirname "$SSH_NFT")" || return 1
+        printf '# Géré par osmose-broker (action remote_lockdown). Table vide = SSH public (clés uniquement).\ntable inet osmose_ssh {\n}\n' |
+            write_file "$SSH_NFT" 0644 || return 1
+    fi
+}
+
+host_id() {
+    uuid=$(cat /proc/sys/kernel/random/uuid) || return 1
+    case "$uuid" in
+        ????????-????-4???-????-????????????) ;;
+        *) log "UUID inattendu : $uuid"; return 1 ;;
+    esac
+    install -d -m 0755 "$STATE_DIR" || return 1
+    # Sans saut de ligne final : la valeur est utilisée telle quelle (ext_agent_host_id).
+    printf 'urn:uuid:%s' "$uuid" | write_file "$HOST_ID" 0644 root:root
+}
+
+# ssh_fingerprint <type> : « SHA256:… » de /etc/ssh/ssh_host_<type>_key.pub (vide si absente).
+ssh_fingerprint() {
+    pub=/etc/ssh/ssh_host_$1_key.pub
+    [ -f "$pub" ] || return 0
+    ssh-keygen -l -E sha256 -f "$pub" 2>/dev/null | awk 'NR == 1 && $2 ~ /^SHA256:[A-Za-z0-9+\/]+$/ { print $2 }'
+}
+
+banner() {
+    ips=$(ip -o addr show scope global 2>/dev/null | awk '$2 != "wg0" { split($4, a, "/"); print a[1] }' | head -n 4 | tr '\n' ' ')
+    [ -n "$ips" ] || ips="(adresse IP du VPS)"
+    first_ip=${ips%% *}
+    fp=""
+    if [ -r "$XRDP_CERT" ]; then
+        fp=$(openssl x509 -noout -fingerprint -sha256 -in "$XRDP_CERT" 2>/dev/null | sed 's/^.*=//')
+    fi
+    # Empreintes des clés d'hôte SSH (créées par cloud-init, sinon par ssh_host_keys
+    # ci-dessus : ce service est ordonné après cloud-init-network.service).
+    ssh_ed25519=$(ssh_fingerprint ed25519)
+    ssh_ecdsa=$(ssh_fingerprint ecdsa)
+    cat <<BANNER
+
+==========================================================================
+  Osmose est prêt.
+
+  1. Connectez-vous en administrateur (clé SSH du VPS) :
+         ssh osmose@$first_ip
+  2. Autorisez votre ordinateur dans le tunnel WireGuard :
+         osm remote add-device laptop
+     puis importez la configuration (ou le QR code) dans WireGuard.
+  3. Choisissez le mot de passe (bureau et sudo) :  sudo osmose-passwd
+  4. Tunnel actif, ouvrez le bureau à distance (RDP) sur $WG_ADDR.
+
+  Adresse(s) IP : $ips
+  Empreintes à comparer lors de la première connexion :
+    SSH ED25519 : ${ssh_ed25519:-indisponible}
+    SSH ECDSA   : ${ssh_ecdsa:-indisponible}
+    Certificat RDP (SHA-256) : ${fp:-indisponible}
+==========================================================================
+
+BANNER
+}
+
+failed=0
+grow_root || true
+ssh_host_keys || failed=1
+xrdp_rsa_keys || true
+xrdp_certificate || failed=1
+wireguard || failed=1
+nft_fragment || failed=1
+
+if [ "$failed" -ne 0 ]; then
+    log "certaines étapes ont échoué ; nouvel essai au prochain démarrage"
+    exit 1
+fi
+
+if ! host_id; then
+    log "impossible d'écrire $HOST_ID"
+    exit 1
+fi
+banner
+exit 0

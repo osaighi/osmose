@@ -1,0 +1,23 @@
+# Osmose : premier démarrage (osmose-base).
+# Crée ce qui ne doit jamais être figé dans l'image : identifiant de machine pour
+# « Sign in with ChatGPT », clés WireGuard, certificat TLS de xrdp, clés d'hôte SSH
+# (si cloud-init ne l'a pas fait). Le fichier agent-host-id est écrit en dernier :
+# tant qu'il manque, le service est rejoué au démarrage suivant.
+[Unit]
+Description=Osmose : premier démarrage (identifiant, WireGuard, certificat RDP)
+ConditionPathExists=!/var/lib/osmose/agent-host-id
+Wants=network-online.target
+After=local-fs.target systemd-sysusers.service network-online.target cloud-init-local.service cloud-init-network.service cloud-init.service
+Before=ssh.service ssh.socket xrdp.service xrdp-sesman.service wg-quick@wg0.service systemd-user-sessions.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/osmose/firstboot
+StandardOutput=journal+console
+StandardError=journal
+TimeoutStartSec=10min
+UMask=0022
+
+[Install]
+WantedBy=multi-user.target

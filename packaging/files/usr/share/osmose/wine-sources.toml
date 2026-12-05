@@ -1,0 +1,79 @@
+# Sources de Wine utilisées par osmose-broker (action « wine_install », confirmée par
+# l'utilisateur ; demandée par osmose-winrun au premier programme Windows lancé).
+# Une table par architecture Debian (`dpkg --print-architecture`).
+#
+#   method = "apt"      paquets des dépôts Debian configurés (main)
+#                       foreign_architectures = ["i386"] (facultatif, amd64 seulement) :
+#                       `dpkg --add-architecture i386` si elle manque, puis `apt-get update` forcé ;
+#                       retirée à nouveau si l'installation échoue et qu'aucun paquet i386 n'est installé.
+#   method = "archive"  archive tar épinglée ([<arch>.archive] url, sha256, max_bytes) dont seuls
+#                       les .deb listés ([[<arch>.archive.members]] name, sha256, package) sont
+#                       extraits (fichiers ordinaires, noms exacts, empreintes revérifiées).
+#   method = "debs"     .deb épinglés un par un : [[<arch>.debs]] url = "https://…", sha256 = "…"
+#   packages            paquets des dépôts installés en même temps (noms exacts).
+#
+# Toujours : simulation `apt-get -s` d'abord, refus de tout retrait de paquet, noms exacts,
+# puis `apt-get install --no-remove`. Une architecture absente => « Wine n'est pas proposé pour
+# l'architecture … » (message clair).
+#
+# bubblewrap (/usr/bin/bwrap) est installé avec Wine : osmose-winrun exécute chaque processus
+# Wine dans un bac à sable (voir crates/osmose-winrun/src/sandbox.rs).
+
+# ---------------------------------------------------------------------------------- amd64
+# Programmes Windows 32 ET 64 bits avec les paquets officiels de Debian 13 « trixie » :
+# le wine64 de trixie (10.0~repack-6) est compilé sans WoW64, les programmes 32 bits passent
+# donc par wine32:i386 (multiarch i386, activé ici à la demande).
+# Vérifié le 2026-12-03 sur une racine trixie amd64 neuve (mmdebstrap variant apt, sans paquets
+# recommandés, miroir HTTPS, trixie + trixie-updates + trixie-security) : installation par le
+# code du broker (i386 ajoutée, apt-get update forcé, simulation, installation) en 50 s ;
+# 347 paquets ajoutés dont 175 i386 ; +1,75 Gio sur disque (dont ~146 Mio d'index APT i386),
+# Installed-Size dpkg +1,71 Gio ; wine 10.0~repack-6 (libwine, wine64, wine32:i386).
+# hello32.exe, hello64.exe, une boîte de message (Xvfb) et la sonde du bac à sable passent par
+# osmose-winrun en uid 1000, dans le bac à sable. Préfixe Wine : modèle de 1,36 Gio par
+# utilisateur (DLL PE 64 et 32 bits copiées par wineboot), puis ~3 Mio par application.
+[amd64]
+method = "apt"
+packages = ["wine", "wine64", "wine32:i386", "bubblewrap"]
+foreign_architectures = ["i386"]
+
+# ---------------------------------------------------------------------------------- arm64
+# Hangover 11.0 (Wine 11 + émulateurs FEX/Box64 en DLL : programmes x86 64 et 32 bits sur ARM64),
+# publié pour Debian 13 sous la forme d'UNE archive tar (release officielle du projet).
+# Empreintes relevées puis revérifiées sur l'archive téléchargée (234 158 080 octets) ;
+# dxvk-v2.7.1.tar.gz, aussi présent dans l'archive, n'est pas extrait.
+# hangover-wine dépend de bibliothèques de trixie (libavcodec61, libgstreamer1.0-0, …).
+# Vérifié le 2026-12-03 dans une racine trixie arm64 neuve (sans recommandés), sous qemu-user :
+# téléchargement réel par le broker, empreintes de l'archive et des 4 .deb conformes, 224 paquets
+# installés, +2,5 Gio ; hello64.exe et hello32.exe lancés par osmose-winrun en uid 1000 (marqueurs
+# écrits). Bac à sable non vérifié sous qemu-user (pas d'espaces de noms : test fait avec
+# « [wine] sandbox = false ») ; vérifié depuis dans une VM arm64 émulée complète (tests e2e
+# wine.sandbox32/64, 30 vérifications chacune), pas encore sur une vraie machine arm64.
+# Préfixe Wine complet de Hangover : 2,0 Gio.
+[arm64]
+method = "archive"
+packages = ["bubblewrap"]
+
+[arm64.archive]
+url = "https://github.com/AndreRH/hangover/releases/download/hangover-11.0/hangover_11.0_debian13_trixie_arm64.tar"
+sha256 = "354ce13e353fc6137fd2fd8848edf1aef08e90ed8befae805d842c03dca91fa3"
+max_bytes = 268435456
+
+[[arm64.archive.members]]
+name = "hangover-libarm64ecfex_11.0_arm64.deb"
+sha256 = "9ca0c5caaa0e0a2c64ecf6f3b910975ad8007e339631fcd5ad6eec64ae4acc97"
+package = "hangover-libarm64ecfex"
+
+[[arm64.archive.members]]
+name = "hangover-libwow64fex_11.0_arm64.deb"
+sha256 = "4a2a8f5c3b386d88903edf90929322def17c91bcc64fdd762b24789a7d243506"
+package = "hangover-libwow64fex"
+
+[[arm64.archive.members]]
+name = "hangover-wowbox64_11.0_arm64.deb"
+sha256 = "561cd60258749c69c01d53f7f21d4c5415d23513acc0fec23bf369e0982bde6c"
+package = "hangover-wowbox64"
+
+[[arm64.archive.members]]
+name = "hangover-wine_11.0~trixie_arm64.deb"
+sha256 = "3126d4c456cb5432ba14d22e79b07714b84b8623641eb2f028c3fbdb5378fcce"
+package = "hangover-wine"

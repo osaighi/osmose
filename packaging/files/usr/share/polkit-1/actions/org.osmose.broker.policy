@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<!--
+  Osmose : actions du broker système (org.osmose.Broker1).
+  Les décisions réelles sont prises par /usr/share/polkit-1/rules.d/50-osmose.rules
+  (par groupe : les sessions xrdp sont « distantes » pour logind). Les valeurs par défaut
+  ci-dessous ne servent que si la règle ne tranche pas. Le broker n'autorise jamais
+  d'authentification interactive : une demande de mot de passe vaut refus.
+-->
+<policyconfig>
+  <vendor>Osmose</vendor>
+  <vendor_url>https://github.com/osaighi/osmose</vendor_url>
+
+  <action id="org.osmose.broker.read">
+    <description>Consulter l'état du système (journal, services en échec, appareils distants)</description>
+    <description xml:lang="en">Read the system state (journal, failed services, remote devices)</description>
+    <message>Une authentification est nécessaire pour consulter l'état du système.</message>
+    <message xml:lang="en">Authentication is required to read the system state.</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>yes</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+  </action>
+
+  <action id="org.osmose.broker.packages">
+    <description>Installer ou désinstaller des logiciels</description>
+    <description xml:lang="en">Install or remove software</description>
+    <message>Une authentification est nécessaire pour installer ou désinstaller des logiciels.</message>
+    <message xml:lang="en">Authentication is required to install or remove software.</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+  </action>
+
+  <action id="org.osmose.broker.wine">
+    <description>Installer la compatibilité avec les applications Windows (Wine)</description>
+    <description xml:lang="en">Install Windows application compatibility (Wine)</description>
+    <message>Une authentification est nécessaire pour installer Wine.</message>
+    <message xml:lang="en">Authentication is required to install Wine.</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+  </action>
+
+  <action id="org.osmose.broker.remote">
+    <description>Gérer l'accès à distance (appareils WireGuard, verrouillage de SSH)</description>
+    <description xml:lang="en">Manage remote access (WireGuard devices, SSH lockdown)</description>
+    <message>Une authentification est nécessaire pour gérer l'accès à distance.</message>
+    <message xml:lang="en">Authentication is required to manage remote access.</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+  </action>
+
+  <action id="org.osmose.broker.system">
+    <description>Modifier les réglages du système (fuseau horaire, langue, clavier, services, nettoyage)</description>
+    <description xml:lang="en">Change system settings (time zone, language, keyboard, services, cleanup)</description>
+    <message>Une authentification est nécessaire pour modifier les réglages du système.</message>
+    <message xml:lang="en">Authentication is required to change system settings.</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+  </action>
+</policyconfig>

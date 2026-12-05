@@ -1,0 +1,16 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=Assistant Osmose
+Name[en]=Osmose Assistant
+GenericName=Assistant IA du système
+GenericName[en]=System AI assistant
+Comment=Demandez à l'IA d'installer, de régler ou de dépanner votre système (Super+Espace)
+Comment[en]=Ask the AI to install, configure or troubleshoot your system (Super+Space)
+Exec=osmose-shell --toggle
+TryExec=osmose-shell
+Icon=system-help-symbolic
+Terminal=false
+StartupNotify=false
+Categories=Utility;
+Keywords=IA;AI;assistant;aide;help;ChatGPT;Claude;

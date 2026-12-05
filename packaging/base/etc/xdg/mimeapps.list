@@ -1,0 +1,22 @@
+# Osmose : applications par défaut (osmose-base).
+# Les exécutables Windows sont ouverts par le lanceur Osmose (osmose-winrun, Wine à la demande).
+# Types MIME : exactement ceux de MimeType= dans /usr/share/applications/osmose-winrun.desktop
+# (vérifié par scripts/test-static.sh).
+[Default Applications]
+application/x-ms-dos-executable=osmose-winrun.desktop
+application/x-msdownload=osmose-winrun.desktop
+application/vnd.microsoft.portable-executable=osmose-winrun.desktop
+application/x-msdos-program=osmose-winrun.desktop
+application/x-msi=osmose-winrun.desktop
+application/x-ms-shortcut=osmose-winrun.desktop
+application/x-bat=osmose-winrun.desktop
+inode/directory=pcmanfm.desktop
+
+[Added Associations]
+application/x-ms-dos-executable=osmose-winrun.desktop;
+application/x-msdownload=osmose-winrun.desktop;
+application/vnd.microsoft.portable-executable=osmose-winrun.desktop;
+application/x-msdos-program=osmose-winrun.desktop;
+application/x-msi=osmose-winrun.desktop;
+application/x-ms-shortcut=osmose-winrun.desktop;
+application/x-bat=osmose-winrun.desktop;

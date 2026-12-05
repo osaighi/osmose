@@ -1,0 +1,3 @@
+#!/bin/sh
+# Osmose : copie le nouveau noyau sur la partition EFI et met à jour le menu grub.
+exec /usr/libexec/osmose/update-esp "$@"

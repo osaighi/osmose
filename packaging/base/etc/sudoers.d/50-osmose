@@ -1,0 +1,7 @@
+# Osmose (osmose-base) : aucun « NOPASSWD: ALL ». Le compte du bureau (sessions RDP,
+# applications Windows) n'obtient root par sudo qu'avec son mot de passe ; les actions
+# système d'Osmose passent par osmose-broker (polkit, confirmation).
+#
+# Seule exception : définir le PREMIER mot de passe du compte appelant
+# (sudo osmose-passwd, sans argument). Le script refuse dès qu'un mot de passe existe.
+%osmose-admin ALL=(root) NOPASSWD: /usr/sbin/osmose-passwd ""

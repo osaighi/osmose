@@ -1,0 +1,508 @@
+// Fenêtres de l'assistant, de confirmation, de notification et de données confidentielles.
+
+import { Theme } from "theme.slint";
+import { ChatEntry, ChatView, ActionButton, ChatgptTag, ModePill, PlanIntroPanel } from "chat.slint";
+import { ProviderItem, GateWindow } from "gate.slint";
+
+export { Theme, ChatEntry, ProviderItem, GateWindow }
+
+export component AssistantWindow inherits Window {
+    title: "Assistant Osmose";
+    background: Theme.bg;
+    default-font-size: Theme.font;
+    preferred-width: 420px;
+    preferred-height: 640px;
+    min-width: 340px;
+    min-height: 420px;
+
+    in property <[ChatEntry]> entries;
+    in property <bool> busy;
+    in property <bool> waiting;
+    in property <string> status;
+    // Mode de facturation du compte actif (1 forfait ChatGPT, 2 abonnement Claude, 3 à l'usage).
+    in property <int> account-mode;
+    in property <string> account-mode-text;
+    // Bandeau du forfait ChatGPT près de la saisie (voir ChatView.plan).
+    in property <int> plan;
+    callback send(string);
+    callback confirm(string, bool);
+    callback stop();
+    callback new-conversation();
+    callback dismiss();
+    callback manage-usage();
+
+    public function focus-input() {
+        chat.focus-input();
+    }
+
+    FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                root.dismiss();
+                return accept;
+            }
+            return reject;
+        }
+        VerticalLayout {
+            padding: 12px;
+            spacing: 8px;
+            HorizontalLayout {
+                spacing: 8px;
+                VerticalLayout {
+                    spacing: 2px;
+                    Text {
+                        text: "Assistant Osmose";
+                        font-size: Theme.font-heading;
+                        font-weight: 600;
+                        color: Theme.text;
+                    }
+                    Text {
+                        text: root.status;
+                        font-size: Theme.font-small;
+                        color: Theme.muted;
+                        overflow: elide;
+                    }
+                    if root.account-mode != 0: HorizontalLayout {
+                        alignment: start;
+                        ModePill {
+                            mode: root.account-mode;
+                            text: root.account-mode-text;
+                        }
+                    }
+                }
+                // Boutons à leur hauteur naturelle, en haut (l'en-tête peut compter trois lignes).
+                VerticalLayout {
+                    alignment: start;
+                    horizontal-stretch: 0;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        ActionButton {
+                            text: "Nouvelle";
+                            horizontal-stretch: 0;
+                            enabled: !root.busy;
+                            clicked => { root.new-conversation(); }
+                        }
+                        ActionButton {
+                            text: "✕";
+                            horizontal-stretch: 0;
+                            clicked => { root.dismiss(); }
+                        }
+                    }
+                }
+            }
+            chat := ChatView {
+                vertical-stretch: 1;
+                entries: root.entries;
+                busy: root.busy;
+                waiting: root.waiting;
+                placeholder: "Que voulez-vous faire ?";
+                empty-text: "Demandez par exemple : « Installe un éditeur d'images léger », « Pourquoi le système est-il lent ? » ou « Ajoute mon portable pour l'accès à distance ».";
+                plan: root.plan;
+                send(t) => { root.send(t); }
+                confirm(id, ok) => { root.confirm(id, ok); }
+                stop => { root.stop(); }
+                manage-usage => { root.manage-usage(); }
+            }
+        }
+    }
+}
+
+export component ConfirmWindow inherits Window {
+    title: "Osmose — Autoriser une action ?";
+    background: Theme.bg;
+    default-font-size: Theme.font;
+    always-on-top: true;
+    preferred-width: 460px;
+
+    in property <string> summary;
+    in property <string> requester;
+    in property <string> details;
+    in property <bool> armed;
+    in property <int> pending: 1;
+    callback answer(bool);
+
+    // Échap refuse dès l'ouverture, sans clic préalable : le FocusScope reçoit le focus
+    // clavier à la création (forward-focus) et à chaque affichage (grab-keys, appelé par
+    // le code Rust après show()). Aucun autre élément du dialogue ne prend le focus.
+    forward-focus: keys;
+
+    public function grab-keys() {
+        keys.focus();
+    }
+
+    keys := FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                root.answer(false);
+                return accept;
+            }
+            return reject;
+        }
+        VerticalLayout {
+            padding: 18px;
+            spacing: 12px;
+            Text {
+                text: "Autoriser cette action ?";
+                font-size: Theme.font-heading;
+                font-weight: 600;
+                color: Theme.text;
+            }
+            Text {
+                text: root.requester;
+                wrap: word-wrap;
+                font-size: Theme.font-small;
+                color: Theme.muted;
+            }
+            Rectangle {
+                border-radius: Theme.radius;
+                background: Theme.accent-soft;
+                border-width: 1px;
+                border-color: Theme.accent;
+                HorizontalLayout {
+                    padding: 12px;
+                    Text {
+                        text: root.summary;
+                        wrap: word-wrap;
+                        font-weight: 600;
+                        color: Theme.text;
+                    }
+                }
+            }
+            if root.details != "": Text {
+                text: root.details;
+                wrap: word-wrap;
+                font-size: Theme.font-small;
+                font-family: "DejaVu Sans Mono";
+                color: Theme.muted;
+            }
+            if root.pending > 1: Text {
+                text: "Autres demandes en attente : " + (root.pending - 1);
+                font-size: Theme.font-small;
+                color: Theme.muted;
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: end;
+                ActionButton {
+                    text: "Refuser";
+                    clicked => { root.answer(false); }
+                }
+                ActionButton {
+                    text: "Autoriser";
+                    primary: true;
+                    enabled: root.armed;
+                    clicked => { root.answer(true); }
+                }
+            }
+        }
+    }
+}
+
+export component NotifyWindow inherits Window {
+    title: "Osmose — Notification";
+    no-frame: true;
+    always-on-top: true;
+    background: transparent;
+    width: 380px;
+    preferred-height: card.preferred-height;
+
+    in property <string> heading;
+    in property <string> body;
+    callback dismissed();
+
+    card := Rectangle {
+        border-radius: Theme.radius;
+        background: Theme.surface;
+        border-width: 1px;
+        border-color: Theme.border;
+        drop-shadow-blur: 0px;
+        VerticalLayout {
+            padding: 14px;
+            spacing: 6px;
+            Text {
+                text: root.heading;
+                font-size: Theme.font;
+                font-weight: 600;
+                color: Theme.text;
+                wrap: word-wrap;
+            }
+            Text {
+                text: root.body;
+                font-size: Theme.font-small;
+                color: Theme.text;
+                wrap: word-wrap;
+            }
+        }
+        TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.dismissed(); }
+        }
+    }
+}
+
+export component SecretWindow inherits Window {
+    title: "Osmose — Données confidentielles";
+    background: Theme.bg;
+    default-font-size: Theme.font;
+    preferred-width: 760px;
+    preferred-height: 520px;
+
+    in property <string> heading;
+    in property <string> content;
+    in property <image> qr;
+    in property <bool> has-qr;
+    in property <bool> can-save;
+    in property <string> saved;
+    callback save();
+    callback dismiss();
+
+    VerticalLayout {
+        padding: 18px;
+        spacing: 12px;
+        Text {
+            text: root.heading;
+            font-size: Theme.font-heading;
+            font-weight: 600;
+            color: Theme.text;
+        }
+        Text {
+            text: "Ces informations ne sont affichées qu'à vous : elles n'ont pas été transmises à l'IA. Gardez-les secrètes.";
+            wrap: word-wrap;
+            font-size: Theme.font-small;
+            color: Theme.danger;
+        }
+        HorizontalLayout {
+            spacing: 16px;
+            vertical-stretch: 1;
+            Rectangle {
+                border-radius: 8px;
+                background: Theme.surface;
+                border-width: 1px;
+                border-color: Theme.border;
+                HorizontalLayout {
+                    padding: 10px;
+                    content-input := TextInput {
+                        text: root.content;
+                        read-only: true;
+                        single-line: false;
+                        wrap: char-wrap;
+                        font-family: "DejaVu Sans Mono";
+                        font-size: Theme.font-small;
+                        color: Theme.text;
+                        selection-background-color: Theme.accent.with-alpha(0.35);
+                    }
+                }
+            }
+            if root.has-qr: VerticalLayout {
+                spacing: 6px;
+                alignment: start;
+                Rectangle {
+                    width: 280px;
+                    height: 280px;
+                    background: #ffffff;
+                    border-radius: 8px;
+                    Image {
+                        source: root.qr;
+                        width: 264px;
+                        height: 264px;
+                        image-fit: contain;
+                        image-rendering: pixelated;
+                    }
+                }
+                Text {
+                    text: "Scannez avec l'application WireGuard.";
+                    font-size: Theme.font-small;
+                    color: Theme.muted;
+                    horizontal-alignment: center;
+                }
+            }
+        }
+        if root.saved != "": Text {
+            text: root.saved;
+            wrap: word-wrap;
+            font-size: Theme.font-small;
+            color: Theme.success;
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: end;
+            ActionButton {
+                text: "Copier";
+                clicked => {
+                    content-input.select-all();
+                    content-input.copy();
+                }
+            }
+            if root.can-save: ActionButton {
+                text: "Enregistrer dans mon dossier";
+                clicked => { root.save(); }
+            }
+            ActionButton {
+                text: "Fermer";
+                primary: true;
+                clicked => { root.dismiss(); }
+            }
+        }
+    }
+}
+
+// Après la première liaison ChatGPT seulement (recommandations « Sign in with ChatGPT »).
+export component PlanIntroWindow inherits Window {
+    title: "Osmose — Forfait ChatGPT";
+    background: Theme.bg;
+    default-font-size: Theme.font;
+    always-on-top: true;
+    // Largeur fixe : la hauteur des textes à la ligne en dépend (comme NotifyWindow).
+    width: 500px;
+    preferred-height: intro-content.preferred-height;
+    min-height: intro-content.min-height;
+    callback dismiss();
+
+    forward-focus: keys;
+
+    public function grab-keys() {
+        keys.focus();
+    }
+
+    keys := FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Escape || event.text == Key.Return) {
+                root.dismiss();
+                return accept;
+            }
+            return reject;
+        }
+        intro-content := PlanIntroPanel {
+            dismiss => { root.dismiss(); }
+        }
+    }
+}
+
+// « Gérer l'utilisation » : l'image n'a pas de navigateur (celui de l'utilisateur est sur son
+// ordinateur, relié par RDP). L'adresse est affichée (sélectionnable), copiée dans le
+// presse-papiers (partagé avec le client RDP) et proposée en code QR.
+export component UsageWindow inherits Window {
+    title: "Osmose — Gérer l'utilisation ChatGPT";
+    background: Theme.bg;
+    default-font-size: Theme.font;
+    always-on-top: true;
+    width: 700px;
+    preferred-height: usage-content.preferred-height;
+    min-height: usage-content.min-height;
+
+    in property <string> url;
+    in property <image> qr;
+    in property <bool> has-qr;
+    // Ouverte depuis l'état « Limite d'utilisation atteinte ».
+    in property <bool> limited;
+    callback dismiss();
+
+    forward-focus: keys;
+
+    public function grab-keys() {
+        keys.focus();
+    }
+
+    public function copy-url() {
+        url-input.select-all();
+        url-input.copy();
+    }
+
+    keys := FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                root.dismiss();
+                return accept;
+            }
+            return reject;
+        }
+        usage-content := VerticalLayout {
+            padding: 20px;
+            spacing: 12px;
+            alignment: start;
+            HorizontalLayout {
+                alignment: start;
+                ChatgptTag { }
+            }
+            Text {
+                text: root.limited ? "Limite d'utilisation atteinte" : "Gérer l'utilisation de votre forfait ChatGPT";
+                font-size: Theme.font-heading;
+                font-weight: 600;
+                color: root.limited ? Theme.danger : Theme.text;
+            }
+            Text {
+                text: root.limited
+                    ? "Une limite de votre forfait ChatGPT, ou la limite fixée pour Osmose, est atteinte. Les réglages d'utilisation de ChatGPT indiquent laquelle s'applique et permettent de l'ajuster."
+                    : "Les réglages d'utilisation de ChatGPT montrent l'utilisation de votre forfait par Osmose et permettent d'ajuster ses limites.";
+                wrap: word-wrap;
+                color: Theme.text;
+            }
+            HorizontalLayout {
+                spacing: 20px;
+                VerticalLayout {
+                    spacing: 10px;
+                    horizontal-stretch: 1;
+                    alignment: start;
+                    Text {
+                        text: "Ce bureau n'a pas de navigateur : ouvrez cette adresse dans le navigateur de votre ordinateur, ou scannez le code QR avec votre téléphone.";
+                        wrap: word-wrap;
+                        color: Theme.text;
+                    }
+                    Rectangle {
+                        border-radius: 8px;
+                        border-width: 1px;
+                        border-color: Theme.accent;
+                        background: Theme.surface;
+                        HorizontalLayout {
+                            padding: 10px;
+                            url-input := TextInput {
+                                text: root.url;
+                                read-only: true;
+                                single-line: true;
+                                font-size: Theme.font;
+                                font-family: "DejaVu Sans Mono";
+                                color: Theme.text;
+                                selection-background-color: Theme.accent.with-alpha(0.35);
+                                accessible-label: "Adresse des réglages d'utilisation de ChatGPT";
+                            }
+                        }
+                    }
+                    Text {
+                        text: "Adresse copiée dans le presse-papiers : collez-la dans le navigateur de votre ordinateur (Ctrl+V).";
+                        wrap: word-wrap;
+                        font-size: Theme.font-small;
+                        color: Theme.success;
+                    }
+                    HorizontalLayout {
+                        alignment: start;
+                        ActionButton {
+                            text: "Copier à nouveau";
+                            clicked => { root.copy-url(); }
+                        }
+                    }
+                }
+                if root.has-qr: Rectangle {
+                    width: 220px;
+                    height: 220px;
+                    border-radius: 8px;
+                    background: #ffffff;
+                    Image {
+                        source: root.qr;
+                        width: 204px;
+                        height: 204px;
+                        image-fit: contain;
+                        image-rendering: pixelated;
+                    }
+                }
+            }
+            HorizontalLayout {
+                alignment: end;
+                ActionButton {
+                    text: "Fermer";
+                    primary: true;
+                    clicked => { root.dismiss(); }
+                }
+            }
+        }
+    }
+}

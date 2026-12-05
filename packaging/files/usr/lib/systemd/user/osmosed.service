@@ -1,0 +1,20 @@
+# Osmose : agent IA de session (D-Bus org.osmose.Assistant1, bus de session).
+# Démarré par la session graphique (osmose-session) ou à la demande par activation D-Bus
+# (osm, osmose-shell, osmose-mcp).
+[Unit]
+Description=Osmose - agent IA de session
+Documentation=https://github.com/osaighi/osmose/blob/main/docs/architecture.md
+
+[Service]
+Type=dbus
+BusName=org.osmose.Assistant1
+ExecStart=/usr/bin/osmosed
+Restart=on-failure
+RestartSec=2s
+TimeoutStopSec=10s
+Environment=OSMOSED_LOG=info
+# Durcissement compatible avec un service utilisateur. Pas de MemoryDenyWriteExecute ni de
+# filtre d'architecture : ils seraient hérités par le programme « claude » (JIT) qu'osmosed lance.
+NoNewPrivileges=yes
+RestrictRealtime=yes
+UMask=0077

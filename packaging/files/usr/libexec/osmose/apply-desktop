@@ -1,0 +1,389 @@
+#!/bin/sh
+# Osmose : applique les préférences du bureau de l'utilisateur courant.
+#
+# CONTRAT (appelé par osmosed, outil « set_preferences » / SetProfile) :
+#   apply-desktop --theme <light|dark|auto> --font-scale <0.75..2.0> --favorites <id1,id2,…>
+#
+#   --theme       light (clair), dark (sombre) ou auto (clair : pas de préférence système)
+#   --font-scale  facteur de taille du texte (décimal, 0.75 à 2.0)
+#   --favorites   identifiants .desktop séparés par des virgules (12 au plus, liste vide permise)
+#
+# Une option absente reprend la dernière valeur appliquée (~/.config/osmose/desktop.env)
+# ou la valeur par défaut. Produit :
+#   ~/.config/tint2/tint2rc            panneau (couleurs, tailles, lanceurs favoris)
+#   ~/.config/gtk-3.0/settings.ini     thème GTK, DPI (les autres clés sont conservées)
+#   ~/.config/openbox/rc.xml           thème openbox (copie de /etc/xdg/openbox/rc.xml)
+#   ~/.config/osmose/Xresources        Xft.dpi (fusionné avec xrdb)
+# puis recharge tint2 (SIGUSR1) et openbox (--reconfigure) si une session X est active.
+#
+# Sécurité : arguments validés strictement (listes fermées, expressions régulières),
+# aucune évaluation, écritures atomiques dans le répertoire de l'utilisateur.
+# Codes de sortie : 0 succès, 2 arguments invalides, 1 erreur d'écriture.
+set -u
+umask 077
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+
+PROG=apply-desktop
+MAX_FAVORITES=12
+DEFAULT_FAVORITES="pcmanfm,lxterminal"
+
+err() { printf '%s : %s\n' "$PROG" "$*" >&2; }
+usage() {
+    err "usage : $PROG --theme <light|dark|auto> --font-scale <0.75..2.0> --favorites <id1,id2,...>"
+    exit 2
+}
+
+case "${HOME:-}" in
+    /*) ;;
+    *) err "HOME invalide"; exit 1 ;;
+esac
+CONFIG=${XDG_CONFIG_HOME:-$HOME/.config}
+case "$CONFIG" in /*) ;; *) CONFIG=$HOME/.config ;; esac
+STATE_FILE=$CONFIG/osmose/desktop.env
+
+# ------------------------------------------------------------------ arguments
+
+THEME="" FONT_SCALE="" FAVORITES="" HAVE_FAVORITES=0
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --theme) [ $# -ge 2 ] || usage; THEME=$2; shift 2 ;;
+        --theme=*) THEME=${1#--theme=}; shift ;;
+        --font-scale) [ $# -ge 2 ] || usage; FONT_SCALE=$2; shift 2 ;;
+        --font-scale=*) FONT_SCALE=${1#--font-scale=}; shift ;;
+        --favorites) [ $# -ge 2 ] || usage; FAVORITES=$2; HAVE_FAVORITES=1; shift 2 ;;
+        --favorites=*) FAVORITES=${1#--favorites=}; HAVE_FAVORITES=1; shift ;;
+        -h|--help) usage ;;
+        *) err "option inconnue : $1"; usage ;;
+    esac
+done
+
+# Valeurs précédentes (fichier écrit par ce script : clés connues uniquement, jamais
+# « sourcé » ; chaque valeur est revalidée).
+read_state() {
+    [ -r "$STATE_FILE" ] || return 0
+    sed -n "s/^$1=//p" "$STATE_FILE" | head -n1
+}
+if [ -z "$THEME" ]; then THEME=$(read_state THEME); fi
+if [ -z "$FONT_SCALE" ]; then FONT_SCALE=$(read_state FONT_SCALE); fi
+if [ "$HAVE_FAVORITES" -eq 0 ]; then
+    if [ -r "$STATE_FILE" ] && grep -q '^FAVORITES=' "$STATE_FILE"; then
+        FAVORITES=$(read_state FAVORITES)
+    else
+        FAVORITES=$DEFAULT_FAVORITES
+    fi
+fi
+[ -n "$THEME" ] || THEME=auto
+[ -n "$FONT_SCALE" ] || FONT_SCALE=1.0
+
+case "$THEME" in
+    light|dark|auto) ;;
+    *) err "thème invalide : « $THEME » (light, dark ou auto)"; exit 2 ;;
+esac
+
+# Nombre décimal simple, puis bornes.
+if ! printf '%s' "$FONT_SCALE" | grep -Eq '^[0-9]{1,2}(\.[0-9]{1,4})?$'; then
+    err "taille de texte invalide : « $FONT_SCALE » (ex. 1.25)"
+    exit 2
+fi
+if ! awk -v s="$FONT_SCALE" 'BEGIN { exit !(s + 0 >= 0.75 && s + 0 <= 2.0) }'; then
+    err "taille de texte hors bornes : « $FONT_SCALE » (0.75 à 2.0)"
+    exit 2
+fi
+FONT_SCALE=$(awk -v s="$FONT_SCALE" 'BEGIN { printf "%.2f", s }')
+
+# Favoris : identifiants .desktop (lettres, chiffres, « . _ + - »), sans chemin.
+data_dirs() {
+    printf '%s\n' "${XDG_DATA_HOME:-$HOME/.local/share}"
+    printf '%s\n' "${XDG_DATA_DIRS:-/usr/local/share:/usr/share}" | tr ':' '\n'
+}
+desktop_exists() {
+    data_dirs | while IFS= read -r d; do
+        case "$d" in /*) ;; *) continue ;; esac
+        if [ -f "$d/applications/$1.desktop" ]; then echo yes; break; fi
+    done | grep -q yes
+}
+
+if [ ${#FAVORITES} -gt 2048 ]; then
+    err "liste de favoris trop longue"
+    exit 2
+fi
+FAV_LIST=""
+FAV_COUNT=0
+OLD_IFS=$IFS
+IFS=,
+for raw in $FAVORITES; do
+    IFS=$OLD_IFS
+    id=$(printf '%s' "$raw" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+    id=${id%.desktop}
+    [ -n "$id" ] || continue
+    if ! printf '%s' "$id" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$' ||
+       printf '%s' "$id" | grep -q '\.\.'; then
+        err "identifiant d'application invalide : « $id »"
+        exit 2
+    fi
+    case " $FAV_LIST " in *" $id "*) continue ;; esac
+    if [ "$FAV_COUNT" -ge "$MAX_FAVORITES" ]; then
+        err "plus de $MAX_FAVORITES favoris : « $id » ignoré"
+        continue
+    fi
+    if ! desktop_exists "$id"; then
+        err "application introuvable, favori ignoré : « $id »"
+        continue
+    fi
+    FAV_LIST="${FAV_LIST:+$FAV_LIST }$id"
+    FAV_COUNT=$((FAV_COUNT + 1))
+done
+IFS=$OLD_IFS
+
+# ------------------------------------------------------------------ valeurs dérivées
+
+EFFECTIVE=$THEME
+[ "$EFFECTIVE" = auto ] && EFFECTIVE=light
+
+scale() { awk -v v="$1" -v s="$FONT_SCALE" 'BEGIN { r = int(v * s + 0.5); if (r < 1) r = 1; print r }'; }
+
+DPI=$(scale 96)
+GTK_DPI=$(awk -v s="$FONT_SCALE" 'BEGIN { printf "%d", 96 * 1024 * s + 0.5 }')
+PANEL_H=$(scale 34)
+ICON=$(scale 22)
+TRAY_ICON=$(scale 20)
+TASK_W=$(scale 220)
+TASK_H=$(scale 28)
+F9=$(scale 9)
+F8=$(scale 8)
+
+if [ "$EFFECTIVE" = dark ]; then
+    OB_THEME=Onyx
+    GTK_DARK=true
+    PANEL_BG="#1f2329" PANEL_BORDER="#33383f"
+    HOVER_BG="#2c3138" PRESSED_BG="#3a414a"
+    ACTIVE_BG="#26364d" ACCENT="#4c8dff"
+    ACCENT_HOVER="#6aa1ff" ACCENT_PRESSED="#2f6fe0"
+    FG="#e6e9ee" FG_ACTIVE="#ffffff" FG_DIM="#8b939e"
+else
+    OB_THEME=Clearlooks
+    GTK_DARK=false
+    PANEL_BG="#f4f5f7" PANEL_BORDER="#d0d4da"
+    HOVER_BG="#e3e7ec" PRESSED_BG="#cfd7e1"
+    ACTIVE_BG="#dbe7f7" ACCENT="#1f6feb"
+    ACCENT_HOVER="#3b82f6" ACCENT_PRESSED="#1558c0"
+    FG="#1d2430" FG_ACTIVE="#0b1b33" FG_DIM="#6b7380"
+fi
+
+# ------------------------------------------------------------------ écriture
+
+# atomic_write <fichier> : écrit l'entrée standard dans un temporaire puis renomme.
+atomic_write() {
+    dir=$(dirname "$1")
+    mkdir -p "$dir" || return 1
+    tmp=$(mktemp "$dir/.$(basename "$1").XXXXXX") || return 1
+    if ! cat > "$tmp" || ! chmod 0644 "$tmp" || ! mv -f "$tmp" "$1"; then
+        rm -f "$tmp"
+        return 1
+    fi
+}
+
+fail=0
+
+{
+    cat <<EOF
+# Généré par $PROG (préférences Osmose) : modifications écrasées au prochain réglage.
+rounded = 0
+border_width = 1
+border_sides = T
+background_color = $PANEL_BG 100
+border_color = $PANEL_BORDER 100
+
+rounded = 4
+border_width = 0
+background_color = #000000 0
+border_color = #000000 0
+background_color_hover = $HOVER_BG 100
+border_color_hover = #000000 0
+background_color_pressed = $PRESSED_BG 100
+border_color_pressed = #000000 0
+
+rounded = 4
+border_width = 1
+background_color = $ACTIVE_BG 100
+border_color = $ACCENT 100
+
+rounded = 4
+border_width = 0
+background_color = $ACCENT 100
+border_color = $ACCENT 100
+background_color_hover = $ACCENT_HOVER 100
+border_color_hover = $ACCENT_HOVER 100
+background_color_pressed = $ACCENT_PRESSED 100
+border_color_pressed = $ACCENT_PRESSED 100
+
+panel_items = PLTSC
+panel_size = 100% $PANEL_H
+panel_margin = 0 0
+panel_padding = 4 3 6
+panel_background_id = 1
+wm_menu = 1
+panel_dock = 0
+panel_position = bottom center horizontal
+panel_layer = top
+panel_monitor = all
+panel_shrink = 0
+autohide = 0
+strut_policy = follow_size
+panel_window_name = tint2
+disable_transparency = 1
+mouse_effects = 1
+font_shadow = 0
+mouse_hover_icon_asb = 100 0 10
+mouse_pressed_icon_asb = 100 0 0
+
+button = new
+button_text = Osmose
+button_tooltip = Assistant Osmose (Super+Espace)
+button_lclick_command = osmose-shell --toggle
+button_font = DejaVu Sans Bold $F9
+button_font_color = #ffffff 100
+button_padding = 10 2
+button_background_id = 4
+button_centered = 1
+button_max_icon_size = 0
+
+launcher_padding = 4 2 6
+launcher_background_id = 0
+launcher_icon_background_id = 0
+launcher_icon_size = $ICON
+launcher_icon_asb = 100 0 0
+launcher_icon_theme_override = 0
+startup_notifications = 1
+launcher_tooltip = 1
+EOF
+    for id in $FAV_LIST; do
+        printf 'launcher_item_app = %s.desktop\n' "$id"
+    done
+    cat <<EOF
+
+taskbar_mode = single_desktop
+taskbar_hide_if_empty = 0
+taskbar_padding = 2 0 4
+taskbar_background_id = 0
+taskbar_active_background_id = 0
+taskbar_name = 0
+taskbar_hide_inactive_tasks = 0
+taskbar_hide_different_monitor = 0
+taskbar_always_show_all_desktop_tasks = 0
+taskbar_distribute_size = 1
+taskbar_sort_order = none
+task_align = left
+task_icon = 1
+task_text = 1
+task_centered = 0
+task_maximum_size = $TASK_W $TASK_H
+task_padding = 6 2 6
+task_font = DejaVu Sans $F9
+task_font_color = $FG 100
+task_active_font_color = $FG_ACTIVE 100
+task_iconified_font_color = $FG_DIM 100
+task_icon_asb = 100 0 0
+task_active_icon_asb = 100 0 0
+task_iconified_icon_asb = 70 0 0
+task_background_id = 2
+task_active_background_id = 3
+task_iconified_background_id = 2
+task_tooltip = 1
+mouse_left = toggle_iconify
+mouse_middle = none
+mouse_right = close
+mouse_scroll_up = toggle
+mouse_scroll_down = iconify
+
+systray_padding = 4 2 4
+systray_background_id = 0
+systray_sort = ascending
+systray_icon_size = $TRAY_ICON
+systray_icon_asb = 100 0 0
+systray_monitor = 1
+
+time1_format = %H:%M
+time2_format = %a %d %b
+time1_font = DejaVu Sans Bold $F9
+time2_font = DejaVu Sans $F8
+clock_font_color = $FG 100
+clock_padding = 8 0
+clock_background_id = 0
+clock_tooltip = %A %d %B %Y
+
+tooltip_show_timeout = 0.5
+tooltip_hide_timeout = 0.1
+tooltip_padding = 6 4
+tooltip_background_id = 1
+tooltip_font = DejaVu Sans $F9
+tooltip_font_color = $FG 100
+EOF
+} | atomic_write "$CONFIG/tint2/tint2rc" || { err "écriture impossible : $CONFIG/tint2/tint2rc"; fail=1; }
+
+# GTK 3 : clés gérées remplacées, autres clés de [Settings] et autres sections conservées.
+GTK_FILE=$CONFIG/gtk-3.0/settings.ini
+{
+    {
+        if [ -r "$GTK_FILE" ]; then cat "$GTK_FILE"; fi
+    } | awk -v dark="$GTK_DARK" -v dpi="$GTK_DPI" '
+        function managed(line,   k) {
+            k = line; sub(/[[:space:]]*=.*/, "", k); gsub(/[[:space:]]/, "", k)
+            return (k == "gtk-theme-name" || k == "gtk-application-prefer-dark-theme" || k == "gtk-xft-dpi" || k == "gtk-icon-theme-name")
+        }
+        BEGIN { section = ""; done = 0 }
+        /^[[:space:]]*\[/ {
+            if (section == "Settings" && !done) { emit(); done = 1 }
+            section = $0; gsub(/[][[:space:]]/, "", section)
+            print; next
+        }
+        { if (section == "Settings" && managed($0)) next; print }
+        function emit() {
+            print "gtk-theme-name=Adwaita"
+            print "gtk-icon-theme-name=Adwaita"
+            print "gtk-application-prefer-dark-theme=" dark
+            print "gtk-xft-dpi=" dpi
+        }
+        END {
+            if (section == "Settings" && !done) { emit(); done = 1 }
+            if (!done) { print "[Settings]"; emit() }
+        }'
+} | atomic_write "$GTK_FILE" || { err "écriture impossible : $GTK_FILE"; fail=1; }
+
+# Openbox : thème (premier <name> de la section <theme>) depuis la configuration système.
+OB_SRC=/etc/xdg/openbox/rc.xml
+if [ -r "$OB_SRC" ]; then
+    awk -v theme="$OB_THEME" '
+        /<theme>/ { intheme = 1 }
+        intheme && !named && /<name>[^<]*<\/name>/ {
+            sub(/<name>[^<]*<\/name>/, "<name>" theme "</name>"); named = 1
+        }
+        /<\/theme>/ { intheme = 0 }
+        { print }
+    ' "$OB_SRC" | atomic_write "$CONFIG/openbox/rc.xml" || { err "écriture impossible : $CONFIG/openbox/rc.xml"; fail=1; }
+fi
+
+printf 'Xft.dpi: %s\n' "$DPI" | atomic_write "$CONFIG/osmose/Xresources" || { err "écriture impossible : Xresources"; fail=1; }
+
+{
+    printf 'THEME=%s\n' "$THEME"
+    printf 'FONT_SCALE=%s\n' "$FONT_SCALE"
+    printf 'FAVORITES=%s\n' "$(printf '%s' "$FAV_LIST" | tr ' ' ',')"
+} | atomic_write "$STATE_FILE" || { err "écriture impossible : $STATE_FILE"; fail=1; }
+
+# ------------------------------------------------------------------ rechargement
+
+if [ -n "${DISPLAY:-}" ]; then
+    if command -v xrdb >/dev/null 2>&1; then
+        xrdb -nocpp -merge "$CONFIG/osmose/Xresources" >/dev/null 2>&1 || true
+    fi
+    if command -v openbox >/dev/null 2>&1; then
+        openbox --reconfigure >/dev/null 2>&1 || true
+    fi
+fi
+if command -v pkill >/dev/null 2>&1; then
+    pkill -USR1 -u "$(id -u)" -x tint2 >/dev/null 2>&1 || true
+fi
+
+exit "$fail"

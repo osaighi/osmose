@@ -1,0 +1,41 @@
+// Osmose : autorisations du broker système (org.osmose.Broker1).
+//
+// Les sessions xrdp sont « distantes » pour logind, et osmosed tourne dans le gestionnaire
+// systemd de l'utilisateur (hors session) : subject.active / allow_active ne sont donc pas
+// fiables ici. La décision se fait par groupe :
+//   - lecture (org.osmose.broker.read) : membres d'osmose-admin ou d'osmose-remote, et
+//     utilisateurs d'une session locale active ;
+//     (le broker réserve en plus la lecture du JOURNAL à root et aux groupes osmose-admin, adm
+//     et systemd-journal : il contient des données que ces seuls comptes lisent normalement) ;
+//   - actions modifiantes (packages, wine, remote, system) : membres d'osmose-admin (et root),
+//     refus pour tous les autres. La confirmation de l'utilisateur dans l'interface Osmose
+//     est la garde côté interface ; le broker n'accepte jamais d'authentification interactive.
+//
+// RISQUE RÉSIDUEL (connu, choix d'architecture) : polkit voit un utilisateur, pas un
+// programme. Tout processus lancé par un membre d'osmose-admin (y compris un programme
+// Windows sous Wine) peut appeler org.osmose.Broker1 directement, sans passer par le dialogue
+// de confirmation d'Osmose : installer/retirer des paquets, créer un appareil WireGuard (et
+// recevoir sa clé privée), rouvrir SSH. Le journal d'audit du broker (SyslogIdentifier
+// osmose-broker) indique pour chaque appel l'uid, le PID et l'exécutable de l'appelant :
+//   journalctl -t osmose-broker | grep -v 'exe="/usr/bin/osmosed"'
+// Pour fermer ce risque, il faudrait une confirmation vérifiable par le broker lui-même
+// (agent polkit + auth_admin_keep, ou jeton émis par un chemin de confirmation de confiance).
+polkit.addRule(function (action, subject) {
+    if (action.id.indexOf("org.osmose.broker.") !== 0) {
+        return polkit.Result.NOT_HANDLED;
+    }
+    var admin = subject.user === "root" || subject.isInGroup("osmose-admin");
+    switch (action.id) {
+    case "org.osmose.broker.read":
+        if (admin || subject.isInGroup("osmose-remote") || (subject.local && subject.active)) {
+            return polkit.Result.YES;
+        }
+        return polkit.Result.NOT_HANDLED;
+    case "org.osmose.broker.packages":
+    case "org.osmose.broker.wine":
+    case "org.osmose.broker.remote":
+    case "org.osmose.broker.system":
+        return admin ? polkit.Result.YES : polkit.Result.NO;
+    }
+    return polkit.Result.NOT_HANDLED;
+});

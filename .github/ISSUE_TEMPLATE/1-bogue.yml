@@ -1,0 +1,59 @@
+name: Bogue
+description: Un comportement d'Osmose ne correspond pas à ce qui est attendu.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        Merci de votre retour. **Vulnérabilité ?** N'ouvrez pas d'issue : signalez-la en privé
+        (onglet Security, voir SECURITY.md). N'écrivez ni secret, ni mot de passe, ni clé, ni
+        adresse électronique réelle : remplacez-les par des valeurs factices (example.com).
+  - type: dropdown
+    id: architecture
+    attributes:
+      label: Architecture
+      options: [amd64, arm64, Les deux, Je ne sais pas]
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version ou commit d'Osmose
+      description: "Sortie de `osm --version`, ou commit de l'image construite."
+    validations:
+      required: true
+  - type: dropdown
+    id: composant
+    attributes:
+      label: Composant
+      options:
+        - Image, démarrage, premier démarrage
+        - Accès distant (WireGuard, RDP, SSH)
+        - Bureau, osmose-shell
+        - Assistant IA, liaison de compte (osmosed, osm)
+        - Broker système, polkit
+        - Applications Windows (Wine, Hangover, bac à sable)
+        - Applications Linux (apt)
+        - Construction, tests, CI
+        - Autre ou je ne sais pas
+    validations:
+      required: true
+  - type: textarea
+    id: etapes
+    attributes:
+      label: Étapes pour reproduire
+      placeholder: "1. …\n2. …"
+    validations:
+      required: true
+  - type: textarea
+    id: observe
+    attributes:
+      label: Comportement observé et comportement attendu
+    validations:
+      required: true
+  - type: textarea
+    id: journaux
+    attributes:
+      label: Journaux (relus, sans secrets)
+      description: "Par exemple `journalctl --user -u osmosed`, `osm doctor`, ou le journal d'osmose-winrun."
+      render: text

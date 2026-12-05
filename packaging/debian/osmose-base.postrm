@@ -1,0 +1,70 @@
+#!/bin/sh
+# postrm du paquet « osmose-base ».
+#
+# Les détournements (dpkg-divert) sont conservés tant que nos conffiles le sont
+# (« remove ») ; ils sont annulés à la purge, après suppression de nos fichiers,
+# ce qui restaure les versions Debian (« .distrib »).
+set -e
+
+DIVERTED="/etc/nftables.conf
+/etc/xrdp/xrdp.ini
+/etc/xrdp/sesman.ini
+/etc/xrdp/startwm.sh
+/etc/xdg/openbox/rc.xml
+/etc/xdg/openbox/menu.xml
+/etc/xdg/tint2/tint2rc"
+
+# DPKG_ROOT : installation dans une autre racine (dpkg --root, sans chroot).
+R=${DPKG_ROOT:-}
+
+undivert() {
+    missing=""
+    for f in $DIVERTED; do
+        if [ "$(dpkg-divert --listpackage "$f")" = "osmose-base" ]; then
+            rm -f "$R$f"
+            if [ ! -e "$R$f.distrib" ] && [ ! -e "$R$f.distrib.dpkg-new" ]; then
+                missing="$missing $f"
+            fi
+            dpkg-divert --package osmose-base --remove --rename \
+                --divert "$f.distrib" "$f" >/dev/null
+            # Conffile du paquet propriétaire en attente de configuration (voir preinst).
+            if [ -e "$R$f.distrib.dpkg-new" ] && [ ! -e "$R$f.dpkg-new" ]; then
+                mv -f "$R$f.distrib.dpkg-new" "$R$f.dpkg-new"
+            fi
+        fi
+    done
+    if [ -n "$missing" ]; then
+        echo "osmose-base : version Debian absente pour :$missing" >&2
+        echo "  Pour la restaurer : apt-get install --reinstall -o Dpkg::Options::=--force-confmiss <paquet>" >&2
+        echo "  (paquet propriétaire : dpkg -S <fichier>)." >&2
+    fi
+}
+
+case "$1" in
+    purge)
+        undivert
+        rm -f "$R/etc/osmose/nftables.d/ssh.nft"
+        if [ -x /usr/bin/deb-systemd-helper ]; then
+            deb-systemd-helper purge osmose-firstboot.service >/dev/null || true
+        fi
+        if [ -z "${DPKG_ROOT:-}" ] && [ -d /run/systemd/system ]; then
+            systemctl --system daemon-reload >/dev/null 2>&1 || true
+        fi
+        ;;
+    abort-install|abort-upgrade)
+        if [ "$1" = "abort-install" ]; then
+            undivert
+        fi
+        ;;
+    remove|upgrade|failed-upgrade|disappear)
+        if [ -z "${DPKG_ROOT:-}" ] && [ -d /run/systemd/system ]; then
+            systemctl --system daemon-reload >/dev/null 2>&1 || true
+        fi
+        ;;
+    *)
+        echo "postrm appelé avec un argument inconnu « $1 »" >&2
+        exit 1
+        ;;
+esac
+
+exit 0

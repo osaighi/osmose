@@ -1,0 +1,45 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: Osmose
+Upstream-Contact: https://github.com/osaighi/osmose/issues
+Source: https://github.com/osaighi/osmose
+
+Files: *
+Copyright: Osmose contributors
+License: GPL-3.0-or-later
+
+Files: usr/bin/osmose-shell
+Copyright: Osmose contributors
+ SixtyFPS GmbH (bibliothèque Slint)
+License: GPL-3.0-only
+Comment: osmose-shell inclut la bibliothèque graphique Slint, utilisée ici sous sa
+ licence GPL-3.0-only (Slint est proposée sous GPL-3.0-only OR
+ LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0). Le code
+ d'Osmose reste sous GPL-3.0-or-later ; ce binaire, qui combine les deux, est
+ distribué selon les termes de la GPL version 3.
+
+Comment: Les binaires (usr/bin/*, usr/libexec/osmose/*) incluent, liées
+ statiquement, des bibliothèques Rust tierces sous leurs propres licences
+ (MIT, Apache-2.0, Unicode-3.0, Zlib, ISC, BSD, BSL-1.0, CC0-1.0, Unlicense…).
+ La liste complète, avec
+ la licence déclarée par chaque bibliothèque et le texte de ses fichiers de
+ licence et d'avis, est dans /usr/share/osmose/licences/dependances-rust.txt.gz
+ (produit à la construction du paquet depuis Cargo.lock). Le code source
+ correspondant est celui du dépôt Source ci-dessus, à la version du paquet,
+ et celui des bibliothèques aux versions de Cargo.lock (crates.io).
+
+License: GPL-3.0-or-later
+ This program is free software: you can redistribute it and/or modify it under
+ the terms of the GNU General Public License as published by the Free Software
+ Foundation, either version 3 of the License, or (at your option) any later
+ version.
+ .
+ On Debian systems, the complete text of the GNU General Public License
+ version 3 can be found in "/usr/share/common-licenses/GPL-3".
+
+License: GPL-3.0-only
+ This program is free software: you can redistribute it and/or modify it under
+ the terms of the GNU General Public License as published by the Free Software
+ Foundation, version 3.
+ .
+ On Debian systems, the complete text of the GNU General Public License
+ version 3 can be found in "/usr/share/common-licenses/GPL-3".

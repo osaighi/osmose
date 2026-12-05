@@ -1,0 +1,25 @@
+#!/bin/sh
+# Lancé par openbox (--startup) une fois le gestionnaire de fenêtres prêt.
+
+CONFIG=${XDG_CONFIG_HOME:-$HOME/.config}
+
+# Panneau : configuration de l'utilisateur (générée par apply-desktop, rechargée
+# par SIGUSR1 quand les préférences changent), sinon celle du système.
+if command -v tint2 >/dev/null 2>&1; then
+    if [ -r "$CONFIG/tint2/tint2rc" ]; then
+        tint2 -c "$CONFIG/tint2/tint2rc" >/dev/null 2>&1 &
+    else
+        tint2 -c /etc/xdg/tint2/tint2rc >/dev/null 2>&1 &
+    fi
+fi
+
+# Interface Osmose : porte d'accès (compte IA, accueil), assistant, dialogues.
+if [ -x /usr/bin/osmose-shell ]; then
+    if command -v systemd-cat >/dev/null 2>&1; then
+        systemd-cat --identifier=osmose-shell /usr/bin/osmose-shell --daemon &
+    else
+        /usr/bin/osmose-shell --daemon >/dev/null 2>&1 &
+    fi
+fi
+
+exit 0

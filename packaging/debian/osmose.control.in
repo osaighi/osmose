@@ -1,0 +1,16 @@
+Package: osmose
+Version: @VERSION@
+Architecture: @ARCH@
+Maintainer: Osmose contributors <maintainers@example.com>
+Installed-Size: @INSTALLED_SIZE@
+Depends: osmose-base (= @VERSION@), @SHLIBS_DEPENDS@, dbus, polkitd, systemd, passwd, wireguard-tools, nftables, iproute2, libgtk-3-bin, libxkbcommon0, libxkbcommon-x11-0, libx11-6, libx11-xcb1, libxcb1, libxcursor1, libxi6, libxrandr2, libfontconfig1, libfreetype6, bubblewrap
+Recommends: qrencode
+Section: admin
+Priority: optional
+Homepage: https://github.com/osaighi/osmose
+Osmose-Sources: @SOURCES_DIGEST@
+Description: Osmose - système d'exploitation léger piloté par l'IA
+ Binaires d'Osmose : agent de session (osmosed), interface en ligne de
+ commande (osm), shell graphique (osmose-shell), serveur MCP pour Claude Code
+ (osmose-mcp), lanceur d'applications Windows (osmose-winrun) et broker
+ système (osmose-broker), avec leurs fichiers D-Bus, polkit et systemd.

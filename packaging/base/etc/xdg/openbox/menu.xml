@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Osmose : menu du bureau (clic droit) (osmose-base, remplace /etc/xdg/openbox/menu.xml ;
+  la version Debian est conservée sous menu.xml.distrib).
+-->
+<openbox_menu xmlns="http://openbox.org/3.4/menu">
+
+<menu id="root-menu" label="Osmose">
+  <item label="Assistant Osmose (Super+Espace)">
+    <action name="Execute"><command>osmose-shell --toggle</command></action>
+  </item>
+  <separator />
+  <item label="Fichiers (Super+E)">
+    <action name="Execute"><command>pcmanfm</command></action>
+  </item>
+  <item label="Terminal (Super+T)">
+    <action name="Execute"><command>lxterminal</command></action>
+  </item>
+  <separator />
+  <item label="Recharger le bureau">
+    <action name="Reconfigure" />
+  </item>
+  <item label="Se déconnecter">
+    <action name="Exit">
+      <prompt>yes</prompt>
+    </action>
+  </item>
+</menu>
+
+</openbox_menu>

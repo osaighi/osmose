@@ -1,0 +1,451 @@
+# Intégration continue d'Osmose.
+#
+# - rust          : formatage, clippy (avertissements = erreurs), tests du workspace ;
+# - static        : scripts/test-static.sh (shellcheck, nftables, sonde RDP, apply-desktop) ;
+# - image         : construction de l'image VPS (amd64 sur x86-64, arm64 sur un exécuteur ARM natif)
+#                   puis tests de bout en bout rapides dans QEMU ; image et rapports en artefacts ;
+# - wine-sources  : lancement manuel seulement (« task » = wine-sources) : récupère l'archive
+#                   Hangover pour Debian 13 arm64, vérifie son contenu et affiche le fragment TOML
+#                   [arm64] (méthode « archive ») de packaging/files/usr/share/osmose/wine-sources.toml ;
+#                   miroir facultatif des .deb un par un (méthode « debs »).
+#
+# Actions tierces épinglées par empreinte de commit (étiquette en commentaire) et chaîne Rust
+# épinglée (RUST_TOOLCHAIN) : une nouvelle version de clippy ou d'une action ne change pas le
+# résultat sans modification de ce fichier. Pour mettre à jour : `git ls-remote --tags` du dépôt
+# de l'action, puis remplacer l'empreinte et le commentaire.
+name: build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      task:
+        description: "Tâche : build (Rust, scripts et images) ou wine-sources (paquets Hangover arm64)"
+        type: choice
+        options: [build, wine-sources]
+        default: build
+      hangover_tag:
+        description: "wine-sources : étiquette de la version Hangover (vide = dernière version publiée)"
+        type: string
+        default: ""
+      mirror_tag:
+        description: "wine-sources : publier les .deb dans cette version (release) du dépôt (vide = ne rien publier)"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{ inputs.task || 'build' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  DEBIAN_FRONTEND: noninteractive
+  # Chaîne Rust des vérifications (fmt, clippy, tests) et de la construction des paquets.
+  RUST_TOOLCHAIN: "1.100.1"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  rust:
+    name: Rust (fmt, clippy, tests)
+    if: github.event_name != 'workflow_dispatch' || inputs.task == 'build'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Dépendances système
+        # dbus : les tests d'intégration lancent un dbus-daemon privé.
+        # fontconfig / xkbcommon : interface graphique (slint).
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config cmake libfontconfig-dev libxkbcommon-dev dbus
+
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master (2026-11-14)
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Formatage
+        run: cargo fmt --all --check
+
+      - name: Clippy
+        if: ${{ !cancelled() }}
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Tests
+        if: ${{ !cancelled() }}
+        run: cargo test --workspace --locked
+
+  static:
+    name: Scripts et configuration (sans VM)
+    if: github.event_name != 'workflow_dispatch' || inputs.task == 'build'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Outils
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends shellcheck nftables python3 python3-yaml
+
+      - name: scripts/test-static.sh
+        # root : « nft -c » a besoin de netlink.
+        run: sudo scripts/test-static.sh
+
+  image:
+    name: Image ${{ matrix.arch }} (construction + e2e rapide)
+    if: github.event_name != 'workflow_dispatch' || inputs.task == 'build'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+            packages: qemu-system-x86 ovmf grub-pc-bin grub-efi-amd64-bin
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            packages: qemu-system-arm qemu-efi-aarch64 grub-efi-arm64-bin
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    env:
+      # Un binaire qui ne compile pas fait échouer la construction des paquets.
+      OSMOSE_STRICT: "1"
+      OSMOSE_CARGO_FLAGS: --locked
+      # arm64 est construit sur un exécuteur ARM : compilateur natif (build-deb.sh utilise sinon
+      # aarch64-linux-gnu-gcc, prévu pour la compilation croisée depuis x86-64).
+      CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: gcc
+      CC_aarch64_unknown_linux_gnu: gcc
+      AR_aarch64_unknown_linux_gnu: ar
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Outils de construction et de test
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ${{ matrix.packages }} qemu-utils grub-common \
+            debian-archive-keyring dosfstools e2fsprogs fdisk mtools xorriso genisoimage \
+            bubblewrap zstd cpio xz-utils python3 python3-venv git \
+            freerdp3-x11 xvfb openssh-client \
+            pkg-config cmake libfontconfig-dev libxkbcommon-dev
+          # Pas de paquet « systemd-repart » sur Ubuntu 24.04 : il est fourni par « systemd ».
+          command -v systemd-repart
+          command -v bwrap
+
+      - name: Trousseau de l'archive Debian (clés de trixie)
+        # Le paquet debian-archive-keyring d'Ubuntu 24.04 (2023.4) n'a pas les clés de Debian 13 :
+        # l'archive de trixie n'y est vérifiable que tant qu'elle est aussi signée par la clé de
+        # bookworm. Le trousseau de trixie (empreinte épinglée) le complète ; s'il a disparu du
+        # dépôt (nouvelle version), celui de l'exécuteur est conservé, avec un avertissement.
+        env:
+          KEYRING_URL: https://deb.debian.org/debian/pool/main/d/debian-archive-keyring/debian-archive-keyring_2025.1_all.deb
+          KEYRING_SHA256: 9ea7778e443144ca490668737a8ab22dd3e748bb99e805e22ec055abeb3c7fac
+        run: |
+          set -euo pipefail
+          tmp=$RUNNER_TEMP/debian-keyring
+          rm -rf "$tmp" && mkdir -p "$tmp"
+          if curl -fsSL --retry 3 -o "$tmp/keyring.deb" "$KEYRING_URL"; then
+            echo "$KEYRING_SHA256  $tmp/keyring.deb" | sha256sum -c -
+            dpkg-deb -x "$tmp/keyring.deb" "$tmp/x"
+            sudo install -m 0644 "$tmp"/x/usr/share/keyrings/debian-archive-*.gpg /usr/share/keyrings/
+          else
+            echo "::warning::Trousseau Debian 2025.1 introuvable : trousseau de l'exécuteur conservé (mettre à jour KEYRING_URL et KEYRING_SHA256)."
+          fi
+          if ! gpg --show-keys /usr/share/keyrings/debian-archive-keyring.gpg | grep -q '13/trixie'; then
+            echo "::warning::Le trousseau Debian de l'exécuteur n'a pas les clés de trixie."
+          fi
+
+      - name: mkosi v25.3
+        run: |
+          sudo python3 -m venv /opt/mkosi-venv
+          sudo /opt/mkosi-venv/bin/pip install --no-cache-dir "git+https://github.com/systemd/mkosi.git@v25.3"
+          sudo ln -sf /opt/mkosi-venv/bin/mkosi /usr/local/bin/mkosi
+          mkosi --version
+
+      - name: KVM (si disponible)
+        # Facultatif : sans /dev/kvm, la VM de test tourne en émulation (TCG), plus lentement.
+        run: |
+          if [ -e /dev/kvm ]; then
+            echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
+              sudo tee /etc/udev/rules.d/99-osmose-kvm.rules >/dev/null
+            sudo udevadm control --reload-rules
+            sudo udevadm trigger --name-match=kvm
+            echo "KVM disponible."
+          else
+            echo "::notice::KVM indisponible sur cet exécuteur : émulation TCG."
+          fi
+
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master (2026-11-14)
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          targets: ${{ matrix.arch == 'arm64' && 'aarch64-unknown-linux-gnu' || '' }}
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Paquets Debian (osmose, osmose-base)
+        # Compilés avec l'utilisateur de l'exécuteur : cargo n'est pas dans le PATH de sudo.
+        run: packaging/build-deb.sh ${{ matrix.arch }}
+
+      - name: Image disque (mkosi)
+        id: build
+        # scripts/build.sh en root, en réutilisant les paquets de l'étape précédente.
+        run: sudo env OSMOSE_SKIP_DEB=1 scripts/build.sh ${{ matrix.arch }}
+
+      - name: Tests de bout en bout (rapides)
+        run: sudo scripts/test-e2e.sh ${{ matrix.arch }} --quick
+
+      - name: Droits sur les résultats
+        if: ${{ !cancelled() }}
+        run: sudo chown -R "$(id -u):$(id -g)" dist tests/out 2>/dev/null || true
+
+      - name: Artefact image
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: osmose-vps-${{ matrix.arch }}
+          path: |
+            dist/osmose-vps-${{ matrix.arch }}.qcow2
+            dist/osmose-vps-${{ matrix.arch }}.qcow2.sha256
+            dist/osmose-vps-${{ matrix.arch }}.manifest.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+      - name: Artefact rapports de test
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-${{ matrix.arch }}
+          # Rapports, journaux et captures seulement : jamais le dossier de la VM (disques, clé
+          # SSH privée de test, mot de passe défini pendant le test, données cloud-init).
+          path: |
+            tests/out/
+            !tests/out/vm-*
+            !tests/out/vm-*/**
+          if-no-files-found: warn
+          retention-days: 14
+
+  wine-sources:
+    name: Sources Wine arm64 (Hangover, Debian 13)
+    if: github.event_name == 'workflow_dispatch' && inputs.task == 'wine-sources'
+    runs-on: ubuntu-24.04
+    # Le miroir publie aussi les sources (Wine, FEX, Box64) : clone et compression inclus.
+    timeout-minutes: 90
+    permissions:
+      # Uniquement pour publier le miroir (mirror_tag) dans une release de ce dépôt.
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      HANGOVER_REPO: AndreRH/hangover
+      # Entrées passées par l'environnement (jamais interpolées dans le script), puis validées.
+      HANGOVER_TAG: ${{ inputs.hangover_tag }}
+      MIRROR_TAG: ${{ inputs.mirror_tag }}
+    steps:
+      - name: Télécharger et vérifier les paquets
+        # Hangover publie une archive .tar par distribution (…_debian13_trixie_arm64.tar) contenant
+        # les .deb. Le broker la télécharge telle quelle (méthode « archive » : empreinte de
+        # l'archive, puis de chaque .deb extrait) ; les .deb peuvent aussi être publiés un par un
+        # dans une release de ce dépôt (méthode « debs »).
+        run: |
+          set -euo pipefail
+          WORK=$RUNNER_TEMP/hangover
+          re_tag='^[A-Za-z0-9][A-Za-z0-9._+-]{0,99}$'
+          tag=$HANGOVER_TAG
+          if [ -z "$tag" ]; then
+            tag=$(gh release view --repo "$HANGOVER_REPO" --json tagName --jq .tagName)
+          fi
+          if ! [[ $tag =~ $re_tag ]]; then
+            echo "::error::Étiquette Hangover invalide."
+            exit 1
+          fi
+          if [ -n "$MIRROR_TAG" ] && ! [[ $MIRROR_TAG =~ $re_tag ]]; then
+            echo "::error::Étiquette de miroir invalide."
+            exit 1
+          fi
+
+          rm -rf "$WORK"
+          mkdir -p "$WORK/dl" "$WORK/x" "$WORK/out"
+          pattern='*_debian13_trixie_arm64.tar'
+          if ! gh release download "$tag" --repo "$HANGOVER_REPO" --pattern "$pattern" --dir "$WORK/dl"; then
+            echo "Fichiers publiés dans la version $tag :"
+            gh release view "$tag" --repo "$HANGOVER_REPO" --json assets --jq '.assets[].name' || true
+            echo "::error::Aucune archive $pattern dans la version $tag de $HANGOVER_REPO."
+            exit 1
+          fi
+          shopt -s nullglob
+          tars=("$WORK"/dl/*_debian13_trixie_arm64.tar)
+          if [ "${#tars[@]}" -ne 1 ]; then
+            echo "::error::${#tars[@]} archive(s) Debian 13 arm64 trouvée(s), 1 attendue."
+            exit 1
+          fi
+          tarball=${tars[0]}
+          tarname=${tarball##*/}
+          tar_sha=$(sha256sum "$tarball" | cut -d' ' -f1)
+          echo "Archive : $tarname"
+          echo "SHA-256 : $tar_sha"
+
+          # Entrées de l'archive : noms simples (sans chemin), fichiers ordinaires uniquement.
+          mapfile -t members < <(tar -tf "$tarball")
+          debs=()
+          for m in "${members[@]}"; do
+            if ! [[ $m =~ ^[A-Za-z0-9][A-Za-z0-9+._~-]{0,150}$ ]]; then
+              echo "::error::Entrée inattendue dans l'archive (chemin ou caractère interdit)."
+              exit 1
+            fi
+            case $m in *.deb) debs+=("$m") ;; esac
+          done
+          listing=$(tar -tvf "$tarball")
+          if grep -qv '^-' <<< "$listing"; then
+            echo "::error::L'archive contient autre chose que des fichiers ordinaires."
+            exit 1
+          fi
+          if [ "${#debs[@]}" -eq 0 ]; then
+            echo "::error::Aucun .deb dans $tarname."
+            exit 1
+          fi
+          tar -xf "$tarball" -C "$WORK/x" --no-same-owner --no-same-permissions -- "${debs[@]}"
+
+          # GitHub remplace certains caractères (« ~ »…) dans les noms des fichiers publiés :
+          # les noms sont normalisés d'avance pour que les URL du fragment TOML soient exactes.
+          if [ -n "$MIRROR_TAG" ]; then
+            base="https://github.com/$GITHUB_REPOSITORY/releases/download/$MIRROR_TAG"
+          else
+            base="https://github.com/$GITHUB_REPOSITORY/releases/download/<etiquette-du-miroir>"
+          fi
+          : > "$WORK/out/SHA256SUMS"
+          entries=""
+          archive_members=""
+          echo
+          echo "Paquets :"
+          while IFS= read -r d; do
+            safe=$(printf '%s' "$d" | tr -c 'A-Za-z0-9._-' '.')
+            mv -- "$WORK/x/$d" "$WORK/out/$safe"
+            f="$WORK/out/$safe"
+            arch=$(dpkg-deb --field "$f" Architecture)
+            pkg=$(dpkg-deb --field "$f" Package)
+            if ! [[ $pkg =~ ^[a-z0-9][a-z0-9+.-]{0,99}$ ]]; then
+              echo "::error::$safe : nom de paquet invalide."
+              exit 1
+            fi
+            case $arch in
+              arm64 | all) ;;
+              *) echo "::error::$safe : architecture « $arch » inattendue."; exit 1 ;;
+            esac
+            sha=$(sha256sum "$f" | cut -d' ' -f1)
+            printf '%s  %s\n' "$sha" "$safe" >> "$WORK/out/SHA256SUMS"
+            printf '  %s\n    paquet %s %s (%s), %s octets\n    SHA-256 %s\n    dépend de : %s\n' \
+              "$safe" "$(dpkg-deb --field "$f" Package)" "$(dpkg-deb --field "$f" Version)" "$arch" \
+              "$(stat -c %s "$f")" "$sha" "$(dpkg-deb --field "$f" Depends)"
+            entries+=$'\n'"[[arm64.debs]]"$'\n'"url = \"$base/$safe\""$'\n'"sha256 = \"$sha\""$'\n'
+            archive_members+="[[arm64.archive.members]]"$'\n'"name = \"$d\""$'\n'"sha256 = \"$sha\""$'\n'"package = \"$pkg\""$'\n'
+          done < <(printf '%s\n' "${debs[@]}" | LC_ALL=C sort)
+          tar_size=$(stat -c %s "$tarball")
+          # Plafond du téléchargement : multiple de 64 Mio au-dessus de la taille (≤ 1 Gio, limite du broker).
+          max_bytes=$(( (tar_size / 67108864 + 1) * 67108864 ))
+          if [ "$max_bytes" -gt 1073741824 ]; then
+            echo "::error::Archive trop grande pour le broker ($tar_size octets)."
+            exit 1
+          fi
+
+          {
+            echo "# Hangover $tag pour Debian 13 « trixie » (arm64) : archive officielle ($tar_size octets)."
+            echo "[arm64]"
+            echo 'method = "archive"'
+            echo 'packages = ["bubblewrap"]'
+            echo "[arm64.archive]"
+            echo "url = \"https://github.com/$HANGOVER_REPO/releases/download/$tag/$tarname\""
+            echo "sha256 = \"$tar_sha\""
+            echo "max_bytes = $max_bytes"
+            printf '%s' "$archive_members"
+          } > "$WORK/out/wine-sources-arm64.toml"
+          {
+            echo "# Hangover $tag pour Debian 13 « trixie » (arm64) : .deb du miroir, un par un."
+            echo "# Archive d'origine : https://github.com/$HANGOVER_REPO/releases/download/$tag/$tarname"
+            echo "# SHA-256 de l'archive : $tar_sha"
+            echo "[arm64]"
+            echo 'method = "debs"'
+            echo 'packages = ["bubblewrap"]'
+            printf '%s' "$entries"
+          } > "$WORK/out/wine-sources-arm64-mirror.toml"
+          printf '%s\n' "$tag" > "$WORK/hangover-tag"
+          printf '%s\n' "$tarname $tar_sha" > "$WORK/hangover-archive"
+
+          echo
+          echo "Fragment pour packaging/files/usr/share/osmose/wine-sources.toml :"
+          echo
+          cat "$WORK/out/wine-sources-arm64.toml"
+          if [ -n "$MIRROR_TAG" ]; then
+            echo
+            echo "Fragment « debs » pour le miroir $MIRROR_TAG :"
+            echo
+            cat "$WORK/out/wine-sources-arm64-mirror.toml"
+          fi
+          {
+            echo "## Hangover $tag : Debian 13 arm64"
+            echo
+            echo "Archive \`$tarname\` (SHA-256 \`$tar_sha\`)."
+            echo
+            echo '```toml'
+            cat "$WORK/out/wine-sources-arm64.toml"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publier le miroir
+        if: inputs.mirror_tag != ''
+        run: |
+          set -euo pipefail
+          WORK=$RUNNER_TEMP/hangover
+          tag=$(cat "$WORK/hangover-tag")
+          read -r tarname tar_sha < "$WORK/hangover-archive"
+          mapfile -t files < <(find "$WORK/out" -maxdepth 1 -type f -name '*.deb' | LC_ALL=C sort)
+          # Jamais de binaires sans leurs sources : le code source de Hangover à cette étiquette,
+          # sous-modules compris (Wine, FEX, Box64), est publié dans la même release. Sans lui
+          # (clone impossible), rien n'est publié.
+          srcname="hangover-$tag-sources.tar.xz"
+          git clone --quiet --depth 1 --branch "$tag" --recurse-submodules --shallow-submodules \
+            "https://github.com/$HANGOVER_REPO.git" "$WORK/hangover-$tag"
+          tar --exclude-vcs -C "$WORK" -cf - "hangover-$tag" | xz -T0 -6 > "$WORK/out/$srcname"
+          (cd "$WORK/out" && sha256sum "$srcname" >> SHA256SUMS)
+          if ! gh release view "$MIRROR_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            notes="Paquets .deb de Hangover $tag pour Debian 13 « trixie » (arm64), extraits sans modification de l'archive $tarname (SHA-256 $tar_sha) : https://github.com/$HANGOVER_REPO/releases/tag/$tag
+          Sources correspondantes : $srcname (dans cette release ; dépôt d'origine : https://github.com/$HANGOVER_REPO/tree/$tag). Wine : LGPL ; FEX, Box64 : MIT ; voir les licences de chaque projet.
+          Utilisés par osmose-broker (action wine_install) via /usr/share/osmose/wine-sources.toml."
+            gh release create "$MIRROR_TAG" --repo "$GITHUB_REPOSITORY" --prerelease \
+              --title "Miroir Hangover $tag (Debian 13 arm64)" --notes "$notes"
+          fi
+          gh release upload "$MIRROR_TAG" --repo "$GITHUB_REPOSITORY" --clobber \
+            "${files[@]}" "$WORK/out/$srcname" "$WORK/out/SHA256SUMS"
+          published=$(gh release view "$MIRROR_TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
+          for f in "${files[@]}" "$WORK/out/$srcname"; do
+            name=${f##*/}
+            if ! grep -qxF -- "$name" <<< "$published"; then
+              echo "::error::$name n'apparaît pas sous ce nom dans la release $MIRROR_TAG."
+              exit 1
+            fi
+          done
+          echo "Miroir publié : https://github.com/$GITHUB_REPOSITORY/releases/tag/$MIRROR_TAG"
+
+      - name: Artefact paquets et fragment TOML
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wine-sources-arm64
+          path: ${{ runner.temp }}/hangover/out/
+          if-no-files-found: error
+          retention-days: 30

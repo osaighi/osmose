@@ -1,0 +1,50 @@
+#!/bin/sh
+# Osmose : nettoyage final de l'arborescence ($BUILDROOT), hors chroot, juste avant
+# la création du disque. Rien de propre à une machine ne doit rester dans l'image.
+set -eu
+: "${BUILDROOT:?}"
+R=$BUILDROOT
+
+# Traductions : seulement le français et l'anglais (comme /etc/dpkg/dpkg.cfg.d/50-osmose-nodoc).
+if [ -d "$R/usr/share/locale" ]; then
+    find "$R/usr/share/locale" -mindepth 1 -maxdepth 1 \
+        ! -name 'fr' ! -name 'fr_*' ! -name 'en' ! -name 'en_*' ! -name 'locale.alias' \
+        -exec rm -rf {} +
+fi
+rm -rf "$R/usr/share/man" "$R/usr/share/info" "$R/usr/share/groff" "$R/usr/share/lintian" "$R/usr/share/gtk-doc"
+mkdir -p "$R/usr/share/man"
+find "$R/usr/share/doc" -mindepth 2 ! -name copyright ! -type d -delete 2>/dev/null || true
+find "$R/usr/share/doc" -mindepth 1 -type d -empty -delete 2>/dev/null || true
+
+# Caches Python (régénérés à la demande).
+find "$R/usr/lib/python3" "$R/usr/lib/python3.13" -name '__pycache__' -type d -prune -exec rm -rf {} + 2>/dev/null || true
+
+# Identifiants de machine : générés au premier démarrage.
+rm -f "$R"/etc/ssh/ssh_host_* "$R/etc/xrdp/rsakeys.ini" "$R/etc/xrdp/cert.pem" "$R/etc/xrdp/key.pem"
+rm -f "$R/etc/ssl/private/ssl-cert-snakeoil.key" "$R/etc/ssl/certs/ssl-cert-snakeoil.pem"
+rm -f "$R/var/lib/osmose/agent-host-id" "$R/etc/wireguard/wg0.conf"
+rm -rf "$R/var/lib/osmose/wireguard" "$R/var/lib/cloud"
+rm -f "$R/var/lib/dbus/machine-id" "$R/var/lib/systemd/random-seed" "$R/var/lib/systemd/credential.secret"
+if [ -e "$R/etc/machine-id" ]; then
+    printf 'uninitialized\n' > "$R/etc/machine-id"
+fi
+
+# Journaux de construction.
+find "$R/var/log" -type f \( -name '*.log' -o -name '*.gz' -o -name '*.[0-9]' \) -delete 2>/dev/null || true
+rm -rf "$R/var/log/journal"/* 2>/dev/null || true
+rm -f "$R"/var/cache/apt/*.bin "$R"/var/cache/debconf/*-old "$R"/var/lib/dpkg/*-old
+
+# Noyau : mkosi l'installe sur l'ESP depuis /usr/lib/modules/<version>/vmlinuz (copie
+# faite par mkosi). /boot n'est pas copié dans la partition racine : remplacer cette
+# copie par un lien relatif vers /boot évite de stocker le noyau deux fois (le lien,
+# sans cible dans l'image finale, n'est utilisé par aucun outil Debian).
+for kdir in "$R"/usr/lib/modules/*/; do
+    kver=$(basename "$kdir")
+    if [ -f "$R/boot/vmlinuz-$kver" ] && [ -f "$kdir/vmlinuz" ] && [ ! -L "$kdir/vmlinuz" ] &&
+        cmp -s "$R/boot/vmlinuz-$kver" "$kdir/vmlinuz"; then
+        ln -sf "../../../../boot/vmlinuz-$kver" "$kdir/vmlinuz"
+    fi
+done
+
+# Police graphique de grub : inutile (console texte et série).
+rm -f "$R/efi/grub/fonts/unicode.pf2"

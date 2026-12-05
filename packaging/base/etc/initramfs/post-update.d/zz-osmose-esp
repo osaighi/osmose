@@ -1,0 +1,3 @@
+#!/bin/sh
+# Osmose : recopie l'initrd régénéré sur la partition EFI.
+exec /usr/libexec/osmose/update-esp "$@"

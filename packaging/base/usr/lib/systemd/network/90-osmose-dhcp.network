@@ -1,0 +1,14 @@
+# Osmose : DHCP sur les interfaces Ethernet physiques (osmose-base).
+# Repli quand cloud-init ne fournit pas de configuration réseau (ses fichiers
+# /run/systemd/network/10-cloud-init-*.network passent avant celui-ci).
+[Match]
+Type=ether
+Kind=!*
+
+[Network]
+DHCP=yes
+IPv6AcceptRA=yes
+LinkLocalAddressing=ipv6
+
+[DHCPv4]
+UseDomains=yes

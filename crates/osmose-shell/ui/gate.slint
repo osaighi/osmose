@@ -1,0 +1,525 @@
+// Porte d'accès plein écran : choix du compte IA, connexion, accueil.
+
+import { LineEdit, ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { ChatEntry, ChatView, ActionButton, ModePill, PlanIntroPanel } from "chat.slint";
+
+export struct ProviderItem {
+    id: string,
+    label: string,
+    billing: string,
+}
+
+component ProviderCard inherits Rectangle {
+    in property <string> label;
+    in property <string> billing;
+    // « Continuer avec ChatGPT » : bouton noir (blanc en thème sombre), libellé exact, texte
+    // seul (aucun logo ChatGPT n'est proposé avec une licence de redistribution).
+    in property <bool> chatgpt;
+    callback clicked();
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: touch.has-hover ? Theme.muted : Theme.border;
+    background: touch.has-hover ? Theme.surface-alt : Theme.surface;
+    min-height: col.preferred-height;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-description: root.billing;
+    accessible-action-default => { root.clicked(); }
+    col := VerticalLayout {
+        padding: 14px;
+        spacing: root.chatgpt ? 10px : 4px;
+        if root.chatgpt: HorizontalLayout {
+            alignment: start;
+            Rectangle {
+                border-radius: 999px;
+                background: touch.pressed ? Theme.chatgpt-hover.darker(0.1) : touch.has-hover ? Theme.chatgpt-hover : Theme.chatgpt-bg;
+                width: button-label.preferred-width + 44px;
+                height: button-label.preferred-height + 20px;
+                button-label := Text {
+                    text: root.label;
+                    font-size: Theme.font-heading;
+                    font-weight: 600;
+                    color: Theme.chatgpt-text;
+                }
+            }
+        }
+        if !root.chatgpt: Text {
+            text: root.label;
+            font-size: Theme.font-heading;
+            font-weight: 600;
+            color: Theme.text;
+        }
+        Text {
+            text: root.billing;
+            wrap: word-wrap;
+            font-size: Theme.font-small;
+            color: Theme.muted;
+        }
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component GateWindow inherits Window {
+    title: "Osmose — Bienvenue";
+    background: Theme.bg;
+    default-font-size: Theme.font;
+    preferred-width: 1280px;
+    preferred-height: 800px;
+
+    // 0 : choix du compte, 1 : connexion, 2 : accueil
+    in property <int> step;
+    in property <[ProviderItem]> providers;
+    in property <string> account-label;
+    // Mode de facturation du compte relié (1 forfait ChatGPT, 2 abonnement Claude, 3 à l'usage).
+    in property <int> account-mode;
+    in property <string> account-mode-text;
+    // Bandeau du forfait ChatGPT sous l'accueil (voir ChatView.plan).
+    in property <int> plan;
+    in property <bool> linked;
+    in property <bool> dismissable;
+    in property <string> error;
+    in property <bool> busy;
+    // Connexion
+    in property <string> login-title;
+    // 0 : navigateur, 1 : terminal, 2 : clé API
+    in property <int> login-mode;
+    in property <string> instructions;
+    in property <string> authorize-url;
+    in property <image> qr;
+    in property <bool> has-qr;
+    in property <string> ssh-tip;
+    in property <bool> accepts-paste;
+    in property <string> terminal-command;
+    // Accueil
+    in property <[ChatEntry]> chat;
+    in property <bool> chat-busy;
+    in property <bool> chat-waiting;
+
+    callback choose(string);
+    callback back();
+    callback complete-login(string);
+    callback open-terminal();
+    callback check-status();
+    callback send(string);
+    callback confirm(string, bool);
+    callback stop();
+    callback finish();
+    callback onboarding();
+    callback dismiss();
+    callback logout();
+    callback retry();
+    callback manage-usage();
+    // « Vous utilisez votre forfait ChatGPT » par-dessus la porte (voir le calque en fin de fichier).
+    in property <bool> plan-intro;
+    callback plan-intro-dismiss();
+
+    VerticalLayout {
+        padding: 24px;
+        spacing: 16px;
+
+        // En-tête
+        HorizontalLayout {
+            spacing: 12px;
+            VerticalLayout {
+                spacing: 2px;
+                horizontal-stretch: 1;
+                Text {
+                    text: "Osmose";
+                    font-size: Theme.font-title;
+                    font-weight: 700;
+                    color: Theme.text;
+                }
+                Text {
+                    text: root.step == 2
+                        ? "Faisons connaissance : quelques questions pour adapter le système à vos besoins."
+                        : root.linked
+                        ? "Vous pouvez relier un autre compte d'intelligence artificielle ou reprendre l'accueil."
+                        : "Pour commencer, reliez un compte d'intelligence artificielle. L'assistant pilote le système pour vous, toujours avec votre accord.";
+                    wrap: word-wrap;
+                    font-size: Theme.font;
+                    color: Theme.muted;
+                }
+            }
+            if root.account-label != "": VerticalLayout {
+                alignment: start;
+                horizontal-stretch: 0;
+                spacing: 6px;
+                Rectangle {
+                    border-radius: 8px;
+                    background: Theme.surface;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    width: badge.preferred-width + 20px;
+                    height: badge.preferred-height + 14px;
+                    badge := Text {
+                        text: root.account-label;
+                        font-size: Theme.font-small;
+                        color: Theme.text;
+                    }
+                }
+                if root.account-mode != 0: HorizontalLayout {
+                    alignment: end;
+                    ModePill {
+                        mode: root.account-mode;
+                        text: root.account-mode-text;
+                    }
+                }
+            }
+        }
+
+        if root.error != "": Rectangle {
+            border-radius: 8px;
+            background: Theme.warning-bg;
+            HorizontalLayout {
+                padding: 10px;
+                spacing: 10px;
+                Text {
+                    text: root.error;
+                    horizontal-stretch: 1;
+                    wrap: word-wrap;
+                    color: Theme.danger;
+                    font-size: Theme.font;
+                    vertical-alignment: center;
+                }
+                ActionButton {
+                    text: "Réessayer";
+                    horizontal-stretch: 0;
+                    clicked => { root.retry(); }
+                }
+            }
+        }
+
+        // Contenu
+        Rectangle {
+            vertical-stretch: 1;
+
+            // 1) Choix du compte
+            if root.step == 0: HorizontalLayout {
+                alignment: center;
+                ScrollView {
+                    max-width: 760px;
+                    preferred-width: 760px;
+                    VerticalLayout {
+                        spacing: 10px;
+                        padding: 4px;
+                        Text {
+                            text: "Choisissez votre compte IA";
+                            font-size: Theme.font-heading;
+                            font-weight: 600;
+                            color: Theme.text;
+                        }
+                        for p in root.providers: ProviderCard {
+                            label: p.label;
+                            billing: p.billing;
+                            chatgpt: p.id == "chatgpt";
+                            clicked => { root.choose(p.id); }
+                        }
+                        Text {
+                            text: "Vos identifiants restent sur cette machine (fichiers privés) ou dans l'application officielle du fournisseur. Osmose n'exécute jamais une commande proposée par l'IA sans votre accord.";
+                            wrap: word-wrap;
+                            font-size: Theme.font-small;
+                            color: Theme.muted;
+                        }
+                        if root.linked: HorizontalLayout {
+                            alignment: end;
+                            ActionButton {
+                                text: "Continuer vers l'accueil";
+                                clicked => { root.onboarding(); }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 2) Connexion
+            if root.step == 1: HorizontalLayout {
+                alignment: center;
+                VerticalLayout {
+                    max-width: 980px;
+                    preferred-width: 980px;
+                    spacing: 12px;
+                    Text {
+                        text: root.login-title;
+                        font-size: Theme.font-heading;
+                        font-weight: 600;
+                        color: Theme.text;
+                    }
+                    if root.busy: Text {
+                        text: "Préparation de la connexion…";
+                        color: Theme.muted;
+                        font-italic: true;
+                    }
+                    if root.instructions != "": Text {
+                        text: root.instructions;
+                        wrap: word-wrap;
+                        color: Theme.text;
+                    }
+
+                    // Navigateur (ChatGPT)
+                    if root.login-mode == 0 && root.authorize-url != "": HorizontalLayout {
+                        spacing: 20px;
+                        VerticalLayout {
+                            spacing: 10px;
+                            horizontal-stretch: 1;
+                            Text {
+                                text: "1. Ouvrez ce lien dans le navigateur de votre ordinateur (ou scannez le code QR) :";
+                                wrap: word-wrap;
+                                color: Theme.text;
+                            }
+                            Rectangle {
+                                border-radius: 8px;
+                                border-width: 1px;
+                                border-color: Theme.border;
+                                background: Theme.surface;
+                                HorizontalLayout {
+                                    padding: 8px;
+                                    url := TextInput {
+                                        text: root.authorize-url;
+                                        read-only: true;
+                                        single-line: false;
+                                        wrap: char-wrap;
+                                        font-size: Theme.font-small;
+                                        color: Theme.text;
+                                        selection-background-color: Theme.accent.with-alpha(0.35);
+                                    }
+                                }
+                            }
+                            HorizontalLayout {
+                                alignment: start;
+                                ActionButton {
+                                    text: "Copier le lien";
+                                    clicked => {
+                                        url.select-all();
+                                        url.copy();
+                                    }
+                                }
+                            }
+                            Text {
+                                text: root.ssh-tip;
+                                wrap: word-wrap;
+                                font-size: Theme.font-small;
+                                color: Theme.muted;
+                            }
+                            if root.accepts-paste: Text {
+                                text: "2. Après la connexion, si la page ne s'ouvre pas, copiez l'adresse affichée par le navigateur et collez-la ici :";
+                                wrap: word-wrap;
+                                color: Theme.text;
+                            }
+                            if root.accepts-paste: HorizontalLayout {
+                                spacing: 8px;
+                                callback-input := LineEdit {
+                                    placeholder-text: "http://127.0.0.1:1455/auth/callback?code=…";
+                                    enabled: !root.busy;
+                                    accepted(t) => { root.complete-login(t); }
+                                }
+                                ActionButton {
+                                    text: "Valider";
+                                    primary: true;
+                                    enabled: !root.busy;
+                                    clicked => { root.complete-login(callback-input.text); }
+                                }
+                            }
+                            Text {
+                                text: "La connexion se termine automatiquement dès que le navigateur revient vers Osmose.";
+                                wrap: word-wrap;
+                                font-size: Theme.font-small;
+                                font-italic: true;
+                                color: Theme.muted;
+                            }
+                        }
+                        if root.has-qr: Rectangle {
+                            width: 260px;
+                            height: 260px;
+                            border-radius: 8px;
+                            background: #ffffff;
+                            Image {
+                                source: root.qr;
+                                width: 244px;
+                                height: 244px;
+                                image-fit: contain;
+                                image-rendering: pixelated;
+                            }
+                        }
+                    }
+
+                    // Terminal (Claude)
+                    if root.login-mode == 1: VerticalLayout {
+                        spacing: 10px;
+                        Text {
+                            text: "Un terminal s'ouvre avec l'outil officiel de connexion. Suivez ses instructions ; cette page se met à jour toute seule.";
+                            wrap: word-wrap;
+                            color: Theme.text;
+                        }
+                        if root.terminal-command != "": Rectangle {
+                            border-radius: 8px;
+                            background: Theme.surface-alt;
+                            HorizontalLayout {
+                                padding: 10px;
+                                Text {
+                                    text: "$ " + root.terminal-command;
+                                    font-family: "DejaVu Sans Mono";
+                                    color: Theme.text;
+                                }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+                            ActionButton {
+                                text: "Ouvrir le terminal";
+                                primary: true;
+                                clicked => { root.open-terminal(); }
+                            }
+                            ActionButton {
+                                text: "J'ai terminé, vérifier";
+                                clicked => { root.check-status(); }
+                            }
+                        }
+                    }
+
+                    // Clé API
+                    if root.login-mode == 2: VerticalLayout {
+                        spacing: 10px;
+                        Text {
+                            text: "Collez votre clé API. Elle est enregistrée dans un fichier privé de votre dossier personnel et n'est jamais affichée.";
+                            wrap: word-wrap;
+                            color: Theme.text;
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            key-input := LineEdit {
+                                input-type: password;
+                                placeholder-text: "Clé API";
+                                enabled: !root.busy;
+                                accepted(t) => {
+                                    root.complete-login(t);
+                                    self.text = "";
+                                }
+                            }
+                            ActionButton {
+                                text: "Valider";
+                                primary: true;
+                                enabled: !root.busy;
+                                clicked => {
+                                    root.complete-login(key-input.text);
+                                    key-input.text = "";
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle { vertical-stretch: 1; }
+                    HorizontalLayout {
+                        alignment: start;
+                        ActionButton {
+                            text: "← Choisir un autre compte";
+                            clicked => { root.back(); }
+                        }
+                    }
+                }
+            }
+
+            // 3) Accueil
+            if root.step == 2: HorizontalLayout {
+                alignment: center;
+                VerticalLayout {
+                    max-width: 860px;
+                    preferred-width: 860px;
+                    spacing: 10px;
+                    ChatView {
+                        vertical-stretch: 1;
+                        entries: root.chat;
+                        busy: root.chat-busy;
+                        waiting: root.chat-waiting;
+                        placeholder: "Répondez à l'assistant…";
+                        empty-text: "L'assistant prépare ses questions…";
+                        plan: root.plan;
+                        send(t) => { root.send(t); }
+                        confirm(id, ok) => { root.confirm(id, ok); }
+                        stop => { root.stop(); }
+                        manage-usage => { root.manage-usage(); }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Text {
+                            text: root.chat-busy
+                                ? "« Terminer » sera disponible à la fin de la réponse (ou après « Arrêter »)."
+                                : "Vous pourrez rouvrir l'assistant à tout moment avec Super+Espace.";
+                            horizontal-stretch: 1;
+                            wrap: word-wrap;
+                            font-size: Theme.font-small;
+                            color: Theme.muted;
+                            vertical-alignment: center;
+                        }
+                        // Pas pendant une réponse : ses demandes de confirmation n'auraient plus
+                        // de fenêtre une fois la porte fermée.
+                        ActionButton {
+                            text: "Terminer";
+                            primary: true;
+                            enabled: !root.chat-busy;
+                            horizontal-stretch: 0;
+                            clicked => { root.finish(); }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Pied de page
+        HorizontalLayout {
+            spacing: 8px;
+            ActionButton {
+                text: "Se déconnecter";
+                danger: true;
+                horizontal-stretch: 0;
+                clicked => { root.logout(); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            if root.dismissable: ActionButton {
+                text: "Fermer";
+                horizontal-stretch: 0;
+                clicked => { root.dismiss(); }
+            }
+        }
+    }
+
+    // Calque modal dans la porte elle-même, et non seconde fenêtre : une fenêtre plein écran
+    // active passe au-dessus des autres (« toujours au premier plan » compris) selon le
+    // gestionnaire de fenêtres, et le dialogue resterait caché au démarrage.
+    if root.plan-intro: Rectangle {
+        background: #00000073;
+        // Les clics hors du dialogue n'atteignent pas la porte.
+        TouchArea { }
+        FocusScope {
+            init => {
+                self.focus();
+            }
+            key-pressed(event) => {
+                if (event.text == Key.Escape || event.text == Key.Return) {
+                    root.plan-intro-dismiss();
+                    return accept;
+                }
+                return reject;
+            }
+            Rectangle {
+                width: min(500px, root.width - 32px);
+                height: intro-panel.preferred-height;
+                x: (parent.width - self.width) / 2;
+                y: max(16px, (parent.height - self.height) / 4);
+                background: Theme.bg;
+                border-radius: Theme.radius;
+                border-width: 1px;
+                border-color: Theme.border;
+                accessible-role: AccessibleRole.groupbox;
+                accessible-label: "Vous utilisez votre forfait ChatGPT";
+                intro-panel := PlanIntroPanel {
+                    dismiss => { root.plan-intro-dismiss(); }
+                }
+            }
+        }
+    }
+}
