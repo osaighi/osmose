@@ -359,4 +359,4 @@ Avant la première publication du dépôt, puis à chaque version :
     sources ; garder les deux ensemble.
 14. **Licences des dépendances.** Vérifier à chaque version que `packaging/third-party-notices.py`
     produit les avis sans erreur (une dépendance sans licence déclarée fait échouer la construction
-    des paquets), et que Slint reste utilisé sous GPL-3.0-only (voir le README, section Licence).
+    des paquets), et que Slint reste utilisé sous GPL-3.0-only (voir le README, section License).

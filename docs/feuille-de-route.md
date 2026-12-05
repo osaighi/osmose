@@ -11,7 +11,7 @@ modes de compte, broker système, applications Linux (apt) et Windows (Wine/Hang
 CLI `osm`. Tests de bout en bout dans QEMU.
 
 Fait et vérifié dans QEMU, sans accélération (détails dans
-[l'état du projet](../README.md#état-du-projet)) : démarrage, premier démarrage, accès SSH, RDP en
+[l'état du projet](../README.md#project-status)) : démarrage, premier démarrage, accès SSH, RDP en
 TLS 1.3, session graphique et porte d'accès (amd64), serveur WireGuard, pas de `sudo` sans mot de
 passe (hors `osmose-passwd`), budgets de ressources, Wine 32 et 64 bits dans un bac à sable en liste
 blanche sur amd64 (Wine 10.0 de Debian) et sur arm64 (Hangover 11.0, VM émulée), y compris la

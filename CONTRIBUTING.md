@@ -16,7 +16,7 @@ Rust ≥ 1.95 (la CI utilise 1.100.1). Les binaires seuls :
 cargo build --workspace --release
 ```
 
-L'image VPS (root, mkosi 25.3 et les outils listés dans le [README](README.md#construire-depuis-les-sources)) :
+L'image VPS (root, mkosi 25.3 et les outils listés dans le [README](README.md#building-from-source)) :
 
 ```sh
 sudo env OSMOSE_STRICT=1 scripts/build.sh amd64     # ou arm64 (voir OSMOSE_ARM64_SYSROOT)
@@ -53,7 +53,9 @@ que vous avez réellement lancé, et dites ce qui n'a pas pu être vérifié.
 
 ## Langues
 
-- Textes destinés à l'**utilisateur** (interface, messages d'erreur, documentation) : **français**.
+- Fichiers **README** (`README.md` à la racine et dans les sous-répertoires) : **anglais**.
+- Documentation détaillée (`docs/`), `CONTRIBUTING.md`, `SECURITY.md` et textes destinés à
+  l'**utilisateur** (interface, messages d'erreur) : **français**.
 - Textes destinés aux **modèles** (descriptions d'outils, prompts système) : **anglais**.
 - Les noms d'Anthropic et d'OpenAI n'apparaissent qu'en texte factuel : jamais « Claude Code » dans un
   libellé d'Osmose, aucun logo tiers (voir [docs/conformite-ia.md](docs/conformite-ia.md)).

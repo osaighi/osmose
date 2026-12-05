@@ -562,7 +562,7 @@ après `apt-get update`), 325 Mio, 7 Mio. arm64 (`--quick` et sections `base,win
 771 Mio (823 Mio après `apt-get update`), 314 Mio ; session RDP et `osmosed` non mesurés sur arm64.
 Les tests tournent dans QEMU sans KVM ; sur amd64, `scripts/run-qemu.sh` passe `-cpu max,smap=off` (QEMU 8.x en émulation
 tuait Wine avec SMAP actif ; sans effet sur un vrai serveur). Mesures de Wine : voir le
-[README](../README.md#budgets-de-ressources).
+[README](../README.md#resource-budgets).
 
 ## Risques résiduels
 

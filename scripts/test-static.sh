@@ -511,7 +511,7 @@ fi
 # Clés privées : seulement les clés de test documentées d'osmose-ai.
 keys=$(pub_grep -lE -- '^-----BEGIN ([A-Z0-9]+ )*PRIVATE KEY-----' | sort)
 if ! grep -v '^crates/osmose-ai/tests/fixtures/[a-z_]*\.pem$' <<< "$keys" | grep -q . &&
-    grep -q 'Clés de test uniquement' "$ROOT/crates/osmose-ai/tests/fixtures/README.md" 2>/dev/null; then
+    grep -q 'Test-only keys' "$ROOT/crates/osmose-ai/tests/fixtures/README.md" 2>/dev/null; then
     pass "publication : clés privées = clés de test documentées ($(grep -c . <<< "$keys"))"
 else
     fail "publication : clé privée hors des données de test documentées : $(tr '\n' ' ' <<< "$keys")"

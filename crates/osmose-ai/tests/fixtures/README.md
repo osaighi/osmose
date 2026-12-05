@@ -1,13 +1,11 @@
-# Données de test d'osmose-ai
+# osmose-ai test data
 
-**Clés de test uniquement, sans valeur.** `test_rsa_key.pem` et `other_rsa_key.pem` sont des clés
-RSA 2048 bits générées pour les tests unitaires de `src/chatgpt/tests.rs`. Elles signent des jetons
-d'identité factices, vérifiés par un faux serveur d'autorisation local (wiremock). Elles ne
-protègent rien, ne correspondent à aucun service réel et ne doivent jamais servir ailleurs.
+**Test-only keys, of no value.** `test_rsa_key.pem` and `other_rsa_key.pem` are 2048-bit RSA
+keys generated for the unit tests in `src/chatgpt/tests.rs`. They sign fake identity tokens,
+checked by a fake local authorization server (wiremock). They protect nothing, are not secrets,
+match no real service and must never be used anywhere else.
 
-*Test-only keys: these RSA keys were generated for unit tests, protect nothing and are not secrets.*
-
-Pour les régénérer :
+To regenerate them:
 
 ```sh
 openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out test_rsa_key.pem

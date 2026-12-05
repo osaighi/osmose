@@ -1,449 +1,449 @@
 # Osmose
 
-**Un système Linux ultra-léger, piloté par l'IA, pour votre VPS.** Osmose est basé sur Debian 13
-(« trixie »). Il fait tourner les applications Linux (apt) et Windows (Wine, à la demande) dans un
-bureau graphique que vous ouvrez à distance par un tunnel chiffré. Il fonctionne sur amd64 comme sur
-arm64. Un assistant IA, relié à **votre propre compte**, adapte le système à vos besoins et le pilote
-pour vous, sans jamais rien changer sans votre accord.
+**An ultra-light, AI-driven Linux system for your VPS.** Osmose is based on Debian 13 ("trixie").
+It runs Linux (apt) and Windows (Wine, on demand) applications in a graphical desktop that you open
+remotely through an encrypted tunnel. It works on both amd64 and arm64. An AI assistant, linked to
+**your own account**, adapts the system to your needs and operates it for you, never changing anything
+without your consent.
 
-> **État : jalon 1 en cours**, image VPS amd64 / arm64. Ce n'est pas encore une version stable.
-> Voir [État du projet](#état-du-projet).
+> **Status: milestone 1 in progress**, amd64 / arm64 VPS image. This is not a stable release yet.
+> See [Project status](#project-status).
 
-## Pourquoi « Osmose » ?
+## Why "Osmose"?
 
-**OS** + **osmose**. En biologie, l'osmose est le passage à travers une membrane fine et
-semi-perméable, qui ne laisse passer que ce qui doit passer. Osmose veut être cette membrane :
+**OS** + **osmose** (French for "osmosis"). In biology, osmosis is the passage through a thin,
+semi-permeable membrane that only lets through what should get through. Osmose aims to be that
+membrane:
 
-- **entre vous et l'IA** : l'assistant comprend ce que vous voulez et agit, mais seulement à travers un
-  catalogue fermé d'actions typées et validées ; celles qui modifient le système, vous les confirmez
-  une par une. Rien de ce que produit le modèle n'est exécuté comme commande shell ;
-- **entre Windows et Linux** : les applications des deux mondes s'installent et se lancent de la même
-  façon ;
-- **entre x86 et ARM** : le même système existe pour les VPS Intel/AMD et Ampere/Graviton, avec une
-  image par architecture. Sur ARM, les programmes Windows x86 sont émulés (Hangover).
+- **between you and the AI**: the assistant understands what you want and acts, but only through a
+  closed catalog of typed, validated actions; you confirm the ones that modify the system, one by
+  one. Nothing the model produces is executed as a shell command;
+- **between Windows and Linux**: applications from both worlds are installed and launched the same
+  way;
+- **between x86 and ARM**: the same system exists for Intel/AMD and Ampere/Graviton VPSes, with one
+  image per architecture. On ARM, x86 Windows programs are emulated (Hangover).
 
-## Philosophie
+## Philosophy
 
-- **Léger d'abord.** RAM, disque et taille d'image ont des budgets mesurés par les tests
-  ([Budgets](#budgets-de-ressources)). Les composants lourds (Wine, applications) ne s'installent
-  qu'à la demande.
-- **L'IA propose, vous disposez.** Chaque action qui modifie le système passe par une confirmation
-  qu'Osmose affiche lui-même, et le résumé vient de l'action typée, pas du texte du modèle. Le modèle
-  n'a pas de shell.
-- **Votre compte, votre facture.** Osmose ne revend, ne paie et n'intermédie aucun usage d'IA. Vous
-  liez votre propre compte par le flux officiel de chaque fournisseur. Les requêtes partent
-  directement de votre machine vers le fournisseur, sans serveur Osmose entre les deux.
-- **Sûr par défaut.** Seuls SSH (clés uniquement) et WireGuard écoutent sur Internet. Le bureau à
-  distance n'est joignable qu'à travers le tunnel. Pas de `sudo` sans mot de passe (seule exception :
-  `sudo osmose-passwd`, qui définit le premier mot de passe et refuse d'en remplacer un). Les programmes
-  Windows tournent dans un bac à sable.
-- **Debian, simplement.** Paquets Debian standards, mises à jour de sécurité Debian automatiques. La
-  couche Osmose tient en deux paquets (`osmose`, `osmose-base`).
+- **Light first.** RAM, disk and image size have budgets measured by the tests
+  ([Budgets](#resource-budgets)). Heavy components (Wine, applications) are installed only on
+  demand.
+- **The AI proposes, you decide.** Every action that modifies the system goes through a confirmation
+  that Osmose displays itself, and the summary comes from the typed action, not from the model's
+  text. The model has no shell.
+- **Your account, your bill.** Osmose does not resell, pay for or broker any AI usage. You link your
+  own account through each provider's official flow. Requests go straight from your machine to the
+  provider, with no Osmose server in between.
+- **Secure by default.** Only SSH (keys only) and WireGuard listen on the Internet. The remote
+  desktop is reachable only through the tunnel. No passwordless `sudo` (the only exception:
+  `sudo osmose-passwd`, which sets the first password and refuses to replace an existing one).
+  Windows programs run in a sandbox.
+- **Debian, simply.** Standard Debian packages, automatic Debian security updates. The Osmose layer
+  fits in two packages (`osmose`, `osmose-base`).
 
-## Fonctionnalités
+## Features
 
-- **Bureau à distance léger** : Xorg + xorgxrdp, Openbox, tint2, PCManFM, LXTerminal.
-- **Accès distant sécurisé** : tunnel WireGuard (QR code pour les téléphones), puis RDP en TLS 1.3
-  avec authentification PAM et contrôle de groupe. Les appareils se révoquent, et SSH peut être
-  restreint au tunnel (`osm remote lockdown on`).
-- **Assistant IA intégré** (`Super+Espace`, ou `osm ask` en terminal). Il dispose de 21 outils typés :
-  état du système, recherche et installation de paquets, applications Windows, journal, services,
-  appareils distants, langue, fuseau, clavier, nettoyage, préférences du bureau.
-- **Accueil personnalisé** : une courte conversation au premier lancement règle le thème, la taille
-  du texte et les favoris, et peut proposer des applications. Ce que l'assistant retient de vous est
-  soumis à votre accord.
-- **Applications Linux** : les paquets de la section `main` de Debian (`osm app install gimp`, ou en
-  demandant à l'assistant).
-- **Applications Windows à la demande** : sur amd64, Wine de Debian, programmes 32 et 64 bits
-  (l'architecture i386 est activée seulement à l'installation de Wine) ; sur arm64, Hangover (Wine +
-  FEX/Box64), vérifié seulement en émulation. Chaque programme tourne dans un **bac à sable**
-  (bubblewrap) qui ne lui montre que vos dossiers de données : vos clés, vos identifiants, vos
-  réglages et les bus système lui restent invisibles. Un modèle de préfixe partagé limite le coût
-  disque à quelques Mio par application. Correctifs assistés par l'IA pris dans une liste fermée.
-  Voir [Applications Windows](#applications-windows).
-- **Cinq façons de lier un compte IA** : ChatGPT, abonnement Claude, Claude Console, clé API OpenAI,
-  clé API Anthropic ([détails](#lier-un-compte-ia)).
-- **Outil en ligne de commande `osm`** : compte IA, assistant, applications, accès distant, profil,
-  diagnostic (`osm doctor`).
-- **Pensé pour les petits VPS** : swap zram, journal borné, listes APT compressées, pas de
-  documentation ni de paquets « recommandés » superflus, mises à jour de sécurité automatiques
-  (origine Debian-Security uniquement).
-- **amd64** (démarrage BIOS et UEFI) et **arm64** (UEFI).
+- **Lightweight remote desktop**: Xorg + xorgxrdp, Openbox, tint2, PCManFM, LXTerminal.
+- **Secure remote access**: WireGuard tunnel (QR code for phones), then RDP over TLS 1.3 with PAM
+  authentication and a group check. Devices can be revoked, and SSH can be restricted to the tunnel
+  (`osm remote lockdown on`).
+- **Built-in AI assistant** (`Super+Space`, or `osm ask` in a terminal). It has 21 typed tools:
+  system status, package search and installation, Windows applications, journal, services, remote
+  devices, language, time zone, keyboard, cleanup, desktop preferences.
+- **Personalized onboarding**: a short conversation on first launch sets the theme, text size and
+  favorites, and can suggest applications. What the assistant remembers about you is subject to your
+  approval.
+- **Linux applications**: packages from Debian's `main` section (`osm app install gimp`, or by asking
+  the assistant).
+- **Windows applications on demand**: on amd64, Debian's Wine, 32- and 64-bit programs (the i386
+  architecture is enabled only when Wine is installed); on arm64, Hangover (Wine + FEX/Box64),
+  verified only under emulation. Each program runs in a **sandbox** (bubblewrap) that shows it only
+  your data folders: your keys, credentials, settings and the system buses stay invisible to it. A
+  shared prefix template limits the disk cost to a few MiB per application. AI-assisted fixes are
+  taken from a closed list. See [Windows applications](#windows-applications).
+- **Five ways to link an AI account**: ChatGPT, Claude subscription, Claude Console, OpenAI API key,
+  Anthropic API key ([details](#linking-an-ai-account)).
+- **`osm` command-line tool**: AI account, assistant, applications, remote access, profile,
+  diagnostics (`osm doctor`).
+- **Built for small VPSes**: zram swap, capped journal, compressed APT lists, no superfluous
+  documentation or "recommended" packages, automatic security updates (Debian-Security origin
+  only).
+- **amd64** (BIOS and UEFI boot) and **arm64** (UEFI).
 
-## État du projet
+## Project status
 
-**Jalon 1 : image VPS amd64 / arm64 (en cours).**
+**Milestone 1: amd64 / arm64 VPS image (in progress).**
 
-| | Statut |
+| | Status |
 |---|---|
-| Démarrage, cloud-init, premier démarrage : clés SSH, WireGuard, certificat RDP et identifiant de machine générés sur place, rien de figé dans l'image | ✅ vérifié (amd64, arm64) |
-| Bannière de la console série : adresse IP, empreintes des clés SSH (ED25519, ECDSA) et du certificat RDP | ✅ vérifié (amd64, arm64) |
-| SSH par clés uniquement, root verrouillé, pare-feu (RDP injoignable hors du tunnel) | ✅ vérifié (amd64, arm64) |
-| Aucun `sudo` sans mot de passe ; premier mot de passe par `sudo osmose-passwd` | ✅ vérifié (amd64, arm64) |
-| RDP : TLS 1.3 seulement (TLS 1.2 et sécurité RDP historique refusés), certificat ECDSA | ✅ vérifié à travers un tunnel SSH (amd64, arm64) |
-| Session RDP (PAM, groupe `osmose-remote`), bureau, `osmose-shell` et porte d'accès | ✅ vérifié (amd64) ; ⏳ arm64 non testé |
-| Serveur WireGuard `wg0` actif ; ajout d'un appareil par `osm remote add-device` | ✅ vérifié (amd64, arm64) |
-| Budgets RAM, disque et qcow2 | ✅ respectés (voir [Budgets](#budgets-de-ressources)) |
-| Wine sur amd64 (Wine 10.0 de Debian) : `osm wine install`, programmes 32 et 64 bits, bac à sable (30 vérifications d'isolement par programme sonde) | ✅ vérifié dans une VM |
-| Wine sur arm64 (Hangover 11.0) : `osm wine install`, programmes 32 et 64 bits, bac à sable (30 vérifications d'isolement par programme sonde) | ✅ vérifié dans une VM émulée ; la première préparation du préfixe y dure environ 13 min ([détails](docs/applications-windows.md#arm64--préparation-du-préfixe)). ⚠️ Les programmes x86-64 y affichent un texte incomplet (arguments de `printf` vides, nombres manquants) ; les fichiers qu'ils écrivent sont corrects |
-| Interface graphique : porte d'accès, assistant, confirmations, éléments ChatGPT | ✅ implémentée ; vérifiée sous Xvfb avec un agent simulé, et la porte d'accès dans une vraie session RDP (amd64) |
-| Liaison des comptes IA | ⚠️ implémentée et testée contre des serveurs et des outils simulés ; pas encore avec de vrais comptes |
-| Tunnel WireGuard réel de bout en bout (client → RDP) | ⚠️ non testé automatiquement : l'hôte de test n'a pas de module WireGuard |
-| Vraie machine arm64 (Ampere, Graviton…) | ⚠️ non testé : arm64 n'a tourné que dans QEMU, en émulation |
-| Images publiées, dépôt apt Osmose et mises à jour des paquets Osmose, Secure Boot | ⏳ à venir ([feuille de route](docs/feuille-de-route.md)) |
+| Boot, cloud-init, first boot: SSH keys, WireGuard, RDP certificate and machine ID generated on the machine, nothing baked into the image | ✅ verified (amd64, arm64) |
+| Serial console banner: IP address, fingerprints of the SSH keys (ED25519, ECDSA) and of the RDP certificate | ✅ verified (amd64, arm64) |
+| Key-only SSH, root locked, firewall (RDP unreachable outside the tunnel) | ✅ verified (amd64, arm64) |
+| No passwordless `sudo`; first password via `sudo osmose-passwd` | ✅ verified (amd64, arm64) |
+| RDP: TLS 1.3 only (TLS 1.2 and legacy RDP security refused), ECDSA certificate | ✅ verified through an SSH tunnel (amd64, arm64) |
+| RDP session (PAM, `osmose-remote` group), desktop, `osmose-shell` and access gate | ✅ verified (amd64); ⏳ arm64 not tested |
+| WireGuard server `wg0` active; adding a device with `osm remote add-device` | ✅ verified (amd64, arm64) |
+| RAM, disk and qcow2 budgets | ✅ met (see [Budgets](#resource-budgets)) |
+| Wine on amd64 (Debian's Wine 10.0): `osm wine install`, 32- and 64-bit programs, sandbox (30 isolation checks per probe program) | ✅ verified in a VM |
+| Wine on arm64 (Hangover 11.0): `osm wine install`, 32- and 64-bit programs, sandbox (30 isolation checks per probe program) | ✅ verified in an emulated VM; the first prefix preparation takes about 13 min there ([details](docs/applications-windows.md#arm64--préparation-du-préfixe)). ⚠️ x86-64 programs display incomplete text there (empty `printf` arguments, missing numbers); the files they write are correct |
+| Graphical interface: access gate, assistant, confirmations, ChatGPT elements | ✅ implemented; verified under Xvfb with a simulated agent, and the access gate in a real RDP session (amd64) |
+| AI account linking | ⚠️ implemented and tested against simulated servers and tools; not yet with real accounts |
+| Real end-to-end WireGuard tunnel (client → RDP) | ⚠️ not tested automatically: the test host has no WireGuard module |
+| Real arm64 machine (Ampere, Graviton…) | ⚠️ not tested: arm64 has only run in QEMU, under emulation |
+| Published images, Osmose apt repository and Osmose package updates, Secure Boot | ⏳ upcoming ([roadmap](docs/feuille-de-route.md)) |
 
-« Vérifié » veut dire : `scripts/test-e2e.sh` passe dans QEMU **sans accélération matérielle** (VM de
-1 Gio et 2 vCPU). Dernière vérification, sur des images construites avec `OSMOSE_STRICT=1` et des VM
-neuves :
+"Verified" means: `scripts/test-e2e.sh` passes in QEMU **without hardware acceleration** (1 GiB VM,
+2 vCPUs). Last verification, on images built with `OSMOSE_STRICT=1` and fresh VMs:
 
-- amd64, toutes les sections : **61 PASS / 0 FAIL / 2 SKIP** (SKIP : tunnel WireGuard réel, vrais
-  comptes IA) ;
-- arm64, `--quick` : **38 PASS / 0 FAIL / 1 SKIP** (tunnel WireGuard réel) ;
-- arm64, sections `base` et `wine` : **40 PASS / 0 FAIL / 1 SKIP** (tunnel WireGuard réel), dont
-  l'installation de Hangover et les quatre programmes Windows de test : hello32, hello64 et les deux
-  sondes probe32/probe64 (30 vérifications d'isolement chacune).
+- amd64, all sections: **61 PASS / 0 FAIL / 2 SKIP** (SKIP: real WireGuard tunnel, real AI
+  accounts);
+- arm64, `--quick`: **38 PASS / 0 FAIL / 1 SKIP** (real WireGuard tunnel);
+- arm64, `base` and `wine` sections: **40 PASS / 0 FAIL / 1 SKIP** (real WireGuard tunnel),
+  including the Hangover installation and the four Windows test programs: hello32, hello64 and the
+  two probes probe32/probe64 (30 isolation checks each).
 
-Sans VM : `cargo test --workspace` (437 tests) et `sudo scripts/test-static.sh` (32 vérifications)
-passent.
+Without a VM: `cargo test --workspace` (437 tests) and `sudo scripts/test-static.sh` (32 checks)
+pass.
 
 ## Architecture
 
 ```
-  Votre ordinateur / téléphone                                  Votre poste d'administration
+  Your computer / phone                                         Your admin workstation
   ┌─────────────────────────────────────────────┐               ┌──────────────────────────┐
-  │ WireGuard ──▶ client RDP (vers 10.77.0.1)   │               │ ssh osmose@IP (clés)     │
+  │ WireGuard ──▶ RDP client (to 10.77.0.1)     │               │ ssh osmose@IP (keys)     │
   └──────────────────────┬──────────────────────┘               └────────────┬─────────────┘
                          │ UDP 51820                                         │ TCP 22
 ═════════════════════════╪═══════════════ Internet ══════════════════════════╪═══════════════
-  VPS Osmose (Debian 13) │  nftables : tout est refusé, sauf 22/tcp et 51820/udp ;
-                         ▼  3389/tcp n'est accepté que depuis wg0
-  wg0 10.77.0.1 ──▶ xrdp (TLS 1.3, PAM, groupe osmose-remote) ──▶ Xorg/xorgxrdp
+  Osmose VPS (Debian 13) │  nftables: everything is dropped except 22/tcp and 51820/udp;
+                         ▼  3389/tcp is accepted only from wg0
+  wg0 10.77.0.1 ──▶ xrdp (TLS 1.3, PAM, group osmose-remote) ───▶ Xorg/xorgxrdp
                                                                     openbox + tint2
-                                                                    osmose-shell (porte d'accès,
+                                                                    osmose-shell (access gate,
                                                                       assistant, confirmations)
-                                                                         │ D-Bus de session
-  osm (CLI) ───────────── D-Bus de session ───────────────────▶  osmosed (agent IA) ──HTTPS──▶ fournisseur IA
+                                                                         │ session D-Bus
+  osm (CLI) ───────────── session D-Bus ──────────────────────▶  osmosed (AI agent) ──HTTPS──▶ AI provider
                                                                    │   ▲      (OpenAI / Anthropic)
-             claude -p (Claude Code officiel, non modifié) ◀─lance─┘   │
+           claude -p (official Claude Code, unmodified) ◀─launches─┘   │
                  └──stdio MCP──▶ osmose-mcp ──── D-Bus ────────────────┤
-                                 osmose-winrun (applis Windows) ───────┘
-                                   └─ bubblewrap : programme Windows, sans D-Bus
-                                                                         │ D-Bus système + polkit
-                                                       osmose-broker (root) : actions typées,
-                                                       revalidées, autorisées, journalisées
-                                                                         │ sans shell
+                                 osmose-winrun (Windows apps) ─────────┘
+                                   └─ bubblewrap: Windows program, no D-Bus
+                                                                         │ system D-Bus + polkit
+                                                       osmose-broker (root): typed actions,
+                                                       revalidated, authorized, logged
+                                                                         │ no shell
                                                        apt · WireGuard · nftables · systemd · Wine
 ```
 
-| Composant | Rôle |
+| Component | Role |
 |---|---|
-| `osmose-proto` | Contrats partagés : chemins, interfaces D-Bus, actions du broker, catalogue d'outils, profil, correctifs Wine |
-| `osmose-ai` | Fournisseurs IA, OAuth/PKCE, flux SSE, boucle d'outils, stockage des identifiants |
-| `osmosed` | Agent IA de la session (`org.osmose.Assistant1`) : conversations, confirmations, outils locaux |
-| `osmose-broker` | Service root (`org.osmose.Broker1`), démarré à la demande : seule porte d'entrée vers les actions système |
-| `osmose-mcp` | Serveur MCP lancé par Claude Code : expose le même catalogue d'outils, mêmes confirmations |
-| `osmose-shell` | Interface graphique : porte d'accès, assistant, dialogues |
-| `osmose-winrun` | Lanceur d'applications Windows : bac à sable, préfixes, recettes, diagnostic |
-| `osm` | Outil en ligne de commande |
+| `osmose-proto` | Shared contracts: paths, D-Bus interfaces, broker actions, tool catalog, profile, Wine fixes |
+| `osmose-ai` | AI providers, OAuth/PKCE, SSE streams, tool loop, credential storage |
+| `osmosed` | Session AI agent (`org.osmose.Assistant1`): conversations, confirmations, local tools |
+| `osmose-broker` | Root service (`org.osmose.Broker1`), started on demand: the only entry point to system actions |
+| `osmose-mcp` | MCP server launched by Claude Code: exposes the same tool catalog, same confirmations |
+| `osmose-shell` | Graphical interface: access gate, assistant, dialogs |
+| `osmose-winrun` | Windows application launcher: sandbox, prefixes, recipes, diagnostics |
+| `osm` | Command-line tool |
 
-Tous les contrats entre composants, et les risques résiduels connus, sont décrits dans
-[docs/architecture.md](docs/architecture.md). Le code de `crates/osmose-proto` fait foi.
+All contracts between components, and the known residual risks, are described in
+[docs/architecture.md](docs/architecture.md). The code in `crates/osmose-proto` is authoritative.
 
-## Démarrage rapide sur un VPS
+## Quick start on a VPS
 
-**Il vous faut** un VPS d'au moins **1 Gio de RAM** (2 Gio conseillés pour les applications Windows)
-et 10 Go de disque (Wine et son préfixe occupent environ 3 Gio de plus sur amd64 et 4,2 Gio sur
-arm64, voir [Budgets](#budgets-de-ressources)). L'hébergeur doit accepter une image personnalisée (qcow2 ou raw) ou
-proposer un mode de secours (« rescue »). Il faut aussi une clé SSH. Sur arm64, le VPS doit démarrer en
-UEFI. Sur amd64, BIOS et UEFI conviennent.
+**You need** a VPS with at least **1 GiB of RAM** (2 GiB recommended for Windows applications) and
+10 GB of disk (Wine and its prefix take about 3 GiB more on amd64 and 4.2 GiB on arm64, see
+[Budgets](#resource-budgets)). The hosting provider must accept a custom image (qcow2 or raw) or
+offer a rescue mode. You also need an SSH key. On arm64, the VPS must boot in UEFI mode. On amd64,
+both BIOS and UEFI work.
 
-### 1. Obtenir l'image
+### 1. Get the image
 
-- **Télécharger** `osmose-vps-<arch>.qcow2` et son fichier `.sha256`. Ils seront publiés dans les
-  *Releases* du dépôt. La CI (`.github/workflows/build.yml`) fournira aussi des artefacts
-  `osmose-vps-amd64` / `osmose-vps-arm64` (onglet *Actions*, compte GitHub requis, conservés 14 jours),
-  mais elle n'a pas encore tourné sur GitHub : en attendant, construisez l'image (voir plus bas).
-  Vérifiez l'empreinte :
+- **Download** `osmose-vps-<arch>.qcow2` and its `.sha256` file. They will be published in the
+  repository's *Releases*. CI (`.github/workflows/build.yml`) will also provide
+  `osmose-vps-amd64` / `osmose-vps-arm64` artifacts (*Actions* tab, GitHub account required, kept
+  for 14 days), but it has not run on GitHub yet: in the meantime, build the image (see below).
+  Verify the checksum:
   ```sh
   sha256sum -c osmose-vps-amd64.qcow2.sha256
   ```
-- **ou construire** l'image vous-même (voir [Construire depuis les sources](#construire-depuis-les-sources)).
+- **or build** the image yourself (see [Building from source](#building-from-source)).
 
-### 2. Créer le VPS à partir de l'image
+### 2. Create the VPS from the image
 
-- **Image personnalisée** : téléversez le `.qcow2` dans l'espace « images personnalisées » de votre
-  hébergeur. Si l'hébergeur exige le format brut, convertissez d'abord :
-  `qemu-img convert -O raw osmose-vps-amd64.qcow2 osmose-vps-amd64.raw`. Sur un cloud OpenStack :
+- **Custom image**: upload the `.qcow2` to your provider's "custom images" area. If the provider
+  requires the raw format, convert it first:
+  `qemu-img convert -O raw osmose-vps-amd64.qcow2 osmose-vps-amd64.raw`. On an OpenStack cloud:
   ```sh
   openstack image create --disk-format qcow2 --container-format bare \
       --file osmose-vps-amd64.qcow2 osmose-vps-amd64
   ```
-- **Mode de secours** (si l'hébergeur ne prend pas d'image personnalisée) : démarrez le VPS en mode
-  rescue, puis écrivez l'image sur son disque. **Cela efface tout le disque.**
+- **Rescue mode** (if the provider does not accept custom images): boot the VPS in rescue mode,
+  then write the image to its disk. **This erases the whole disk.**
   ```sh
-  lsblk                                    # repérer le disque du VPS, par ex. /dev/sda
+  lsblk                                    # find the VPS disk, e.g. /dev/sda
   qemu-img convert -p -O raw osmose-vps-amd64.qcow2 /dev/sda && sync
   ```
-- **Clé SSH** : renseignez votre clé publique dans le champ « clés SSH » de l'hébergeur. cloud-init la
-  donne à l'utilisateur `osmose`. Si votre hébergeur accepte des *user-data* :
+- **SSH key**: enter your public key in the provider's "SSH keys" field. cloud-init gives it to the
+  `osmose` user. If your provider accepts *user-data*:
   ```yaml
   #cloud-config
   ssh_authorized_keys:
-    - ssh-ed25519 AAAA… vous@ordinateur
+    - ssh-ed25519 AAAA… you@computer
   ```
-  cloud-init reconnaît les métadonnées NoCloud, ConfigDrive, OpenStack, EC2, Hetzner, DigitalOcean,
-  Vultr et Scaleway. Sans aucune de ces sources, l'utilisateur `osmose` ne reçoit pas de clé.
-- Au premier démarrage (une à deux minutes), la racine s'agrandit à la taille du disque. Les clés et
-  certificats de la machine sont alors générés. La **console série** (console web de l'hébergeur)
-  affiche une bannière avec l'adresse IP et les empreintes SHA-256 des clés SSH (ED25519, ECDSA) et du
-  certificat RDP.
+  cloud-init recognizes NoCloud, ConfigDrive, OpenStack, EC2, Hetzner, DigitalOcean, Vultr and
+  Scaleway metadata. Without any of these sources, the `osmose` user gets no key.
+- On first boot (one to two minutes), the root filesystem grows to the size of the disk. The
+  machine's keys and certificates are then generated. The **serial console** (the provider's web
+  console) shows a banner with the IP address and the SHA-256 fingerprints of the SSH keys (ED25519,
+  ECDSA) and of the RDP certificate.
 
-### 3. Se connecter et autoriser un appareil
+### 3. Connect and authorize a device
 
 ```sh
-ssh osmose@IP_DU_VPS                  # comparez l'empreinte affichée avec celle de la bannière
-osm remote add-device laptop          # affiche la configuration WireGuard et un QR code
-sudo osmose-passwd                    # premier mot de passe (bureau et sudo) ; osm le propose aussi
+ssh osmose@VPS_IP                     # compare the fingerprint shown with the one in the banner
+osm remote add-device laptop          # shows the WireGuard configuration and a QR code
+sudo osmose-passwd                    # first password (desktop and sudo); osm offers it too
 ```
 
-Le compte n'a pas de mot de passe au départ et `sudo` en exige un : `sudo osmose-passwd` (sans
-argument, 10 caractères au moins) est la seule commande permise avant. Pour le changer ensuite :
-`passwd`.
+The account has no password at first and `sudo` requires one: `sudo osmose-passwd` (no arguments, at
+least 10 characters) is the only command allowed until then. To change it later: `passwd`.
 
-`osm remote add-device laptop -o laptop.conf` enregistre aussi la configuration (droits 0600).
-Récupérez-la avec `scp osmose@IP_DU_VPS:laptop.conf .`, puis supprimez-la du serveur. Ce fichier
-contient la clé privée de l'appareil.
+`osm remote add-device laptop -o laptop.conf` also saves the configuration (mode 0600). Fetch it
+with `scp osmose@VPS_IP:laptop.conf .`, then delete it from the server. This file contains the
+device's private key.
 
-### 4. Ouvrir le bureau
+### 4. Open the desktop
 
-1. Importez la configuration dans l'application **WireGuard** de votre appareil, ou scannez le QR
-   code, puis activez le tunnel.
-2. Ouvrez un **client RDP** vers **`10.77.0.1`** : *Connexion Bureau à distance* ou *Windows App*
-   sous Windows, *Windows App* sous macOS, iOS et Android, Remmina ou `xfreerdp3` sous Linux.
-   Utilisateur `osmose`, avec le mot de passe choisi à l'étape 3.
-3. Le certificat est auto-signé. Comparez son empreinte SHA-256 avec celle de la bannière, ou avec
-   `sudo openssl x509 -noout -fingerprint -sha256 -in /etc/xrdp/cert.pem`.
+1. Import the configuration into the **WireGuard** app on your device, or scan the QR code, then
+   activate the tunnel.
+2. Open an **RDP client** to **`10.77.0.1`**: *Remote Desktop Connection* or *Windows App* on
+   Windows, *Windows App* on macOS, iOS and Android, Remmina or `xfreerdp3` on Linux. User
+   `osmose`, with the password chosen in step 3.
+3. The certificate is self-signed. Compare its SHA-256 fingerprint with the one in the banner, or
+   with `sudo openssl x509 -noout -fingerprint -sha256 -in /etc/xrdp/cert.pem`.
 
-Le pas-à-pas pour chaque système, et le dépannage, sont dans
+The step-by-step guide for each system, and troubleshooting, are in
 [docs/acces-distant.md](docs/acces-distant.md).
 
-### 5. Lier votre compte IA et verrouiller SSH
+### 5. Link your AI account and lock down SSH
 
-- Au premier bureau, la **porte d'accès** vous demande de lier un compte IA. En SSH, la commande est
-  `osm login chatgpt` (ou `claude`, `claude-console`, `openai`, `anthropic`). Voir
-  [Lier un compte IA](#lier-un-compte-ia).
-- Une fois le tunnel validé, limitez SSH au tunnel avec `osm remote lockdown on`. SSH reste alors
-  joignable par `ssh osmose@10.77.0.1`, tunnel actif. Osmose refuse le verrouillage tant qu'aucun
-  appareil ne s'est connecté par le tunnel.
+- On your first desktop session, the **access gate** asks you to link an AI account. Over SSH, the
+  command is `osm login chatgpt` (or `claude`, `claude-console`, `openai`, `anthropic`). See
+  [Linking an AI account](#linking-an-ai-account).
+- Once the tunnel is confirmed to work, restrict SSH to the tunnel with `osm remote lockdown on`.
+  SSH then remains reachable at `ssh osmose@10.77.0.1`, with the tunnel up. Osmose refuses the
+  lockdown as long as no device has connected through the tunnel.
 
-## Lier un compte IA
+## Linking an AI account
 
-Osmose exige un compte IA : l'assistant est au cœur du système. Vous liez **votre** compte, et la
-facturation se fait **directement** entre vous et le fournisseur. **Un compte par personne.**
+Osmose requires an AI account: the assistant is at the heart of the system. You link **your**
+account, and billing happens **directly** between you and the provider. **One account per person.**
 
-| Mode (libellé dans Osmose) | Commande | Facturation (à vous, par le fournisseur) | Notes de conformité |
+| Mode (label in Osmose) | Command | Billing (to you, by the provider) | Compliance notes |
 |---|---|---|---|
-| **Continuer avec ChatGPT** | `osm login chatgpt` | Inclus dans votre forfait ChatGPT éligible, dans ses limites. Avec Plus, la limite sur 5 h est partagée entre toutes les applications qui utilisent le forfait. Suivi : [chatgpt.com/settings/usage](https://chatgpt.com/settings/usage) | Flux officiel « Sign in with ChatGPT » pour applications open source auto-hébergées (préversion). Identifiant d'hôte propre à chaque VPS. Pas d'offre payante ou hébergée sans accord d'OpenAI |
-| **Claude (abonnement Pro/Max)** | `osm claude install` puis `osm login claude` | Votre abonnement Claude, dans ses limites (usage individuel ordinaire) | Binaire officiel Claude Code **non modifié** (version 2.1.257 ou plus récente), installé par le script d'Anthropic. Connexion par le flux d'Anthropic (`claude auth login`). Osmose ne lit jamais vos identifiants Claude |
-| **Claude (compte Console, facturation à l'usage)** | `osm claude-console install` puis `osm login claude-console` | À l'usage, sur votre organisation Claude Console | Outil officiel `ant` (`ant auth login --no-browser`), téléchargé depuis ses publications GitHub, somme SHA-256 vérifiée |
-| **Clé API OpenAI** | `osm login openai` | À l'usage, sur votre compte OpenAI Platform | Votre clé, saisie masquée, jamais sur la ligne de commande, stockée en 0600 |
-| **Clé API Anthropic** | `osm login anthropic` | À l'usage, sur votre compte Anthropic | Idem |
+| **"Continuer avec ChatGPT"** (Continue with ChatGPT) | `osm login chatgpt` | Included in your eligible ChatGPT plan, within its limits. With Plus, the 5-hour limit is shared among all applications that use the plan. Tracking: [chatgpt.com/settings/usage](https://chatgpt.com/settings/usage) | Official "Sign in with ChatGPT" flow for self-hosted open-source applications (preview). Host identifier unique to each VPS. No paid or hosted offering without OpenAI's agreement |
+| **"Claude (abonnement Pro/Max)"** (Claude, Pro/Max subscription) | `osm claude install` then `osm login claude` | Your Claude subscription, within its limits (ordinary individual use) | Official Claude Code binary, **unmodified** (version 2.1.257 or later), installed by Anthropic's script. Sign-in through Anthropic's flow (`claude auth login`). Osmose never reads your Claude credentials |
+| **"Claude (compte Console, facturation à l'usage)"** (Claude, Console account, usage-based billing) | `osm claude-console install` then `osm login claude-console` | Usage-based, on your Claude Console organization | Official `ant` tool (`ant auth login --no-browser`), downloaded from its GitHub releases, SHA-256 checksum verified |
+| **"Clé API OpenAI"** (OpenAI API key) | `osm login openai` | Usage-based, on your OpenAI Platform account | Your key, entered masked, never on the command line, stored with mode 0600 |
+| **"Clé API Anthropic"** (Anthropic API key) | `osm login anthropic` | Usage-based, on your Anthropic account | Same |
 
-- `osm status` affiche le compte actif, `osm use <fournisseur>` change de compte parmi ceux déjà liés,
-  et `osm logout [fournisseur]` délie un compte (avec révocation distante quand elle existe).
-- L'interface affiche toujours le mode du compte (« Forfait ChatGPT », « Abonnement Claude Pro/Max »,
-  « … · facturation à l'usage »). Avec ChatGPT, elle rappelle sous la zone de saisie que le forfait
-  est utilisé, propose « Gérer l'utilisation » et signale clairement une limite atteinte.
-- **Sur un VPS**, la connexion ChatGPT revient vers `127.0.0.1` : utilisez
-  `ssh -N -L 1455:127.0.0.1:1455 osmose@IP_DU_VPS`, collez l'adresse de retour, ou importez des
-  identifiants (`osm login chatgpt --import <fichier>`). Voir
+- `osm status` shows the active account, `osm use <provider>` switches between accounts that are
+  already linked, and `osm logout [provider]` unlinks an account (with remote revocation where it
+  exists).
+- The interface always shows the account mode ("Forfait ChatGPT" (ChatGPT plan), "Abonnement Claude
+  Pro/Max" (Claude Pro/Max subscription), "… · facturation à l'usage" (… · usage-based billing)).
+  With ChatGPT, it reminds you below the input box that the plan is being used, offers "Gérer
+  l'utilisation" (Manage usage) and clearly reports when a limit is reached.
+- **On a VPS**, the ChatGPT sign-in redirects back to `127.0.0.1`: use
+  `ssh -N -L 1455:127.0.0.1:1455 osmose@VPS_IP`, paste the redirect URL, or import credentials
+  (`osm login chatgpt --import <file>`). See
   [docs/acces-distant.md](docs/acces-distant.md#connexion-chatgpt-depuis-un-vps).
-- Les règles exactes de chaque fournisseur, avec leurs sources, et les actions qu'elles imposent aux
-  mainteneurs sont dans [docs/conformite-ia.md](docs/conformite-ia.md).
+- The exact rules of each provider, with their sources, and the actions they require from the
+  maintainers are in [docs/conformite-ia.md](docs/conformite-ia.md).
 
-## Applications Windows
+## Windows applications
 
-Wine n'est pas dans l'image : il s'installe une fois, à la demande, par le broker (avec votre
-confirmation).
+Wine is not in the image: it is installed once, on demand, by the broker (with your confirmation).
 
 ```sh
-osm wine install                                  # ou demandez-le à l'assistant
-osmose-winrun run ~/Téléchargements/setup.exe     # ou double-cliquez sur le .exe / .msi
-osmose-winrun list                                # applications connues
+osm wine install                                  # or ask the assistant to do it
+osmose-winrun run ~/Téléchargements/setup.exe     # or double-click the .exe / .msi
+osmose-winrun list                                # known applications
 ```
 
-- **amd64** : Wine 10.0 de Debian, programmes 32 et 64 bits. L'architecture i386, nécessaire aux
-  programmes 32 bits, n'est activée qu'à l'installation de Wine.
-- **arm64** : Hangover 11.0 (Wine natif ARM64, code x86 émulé par FEX ou Box64), programmes 32 et
-  64 bits. Vérifié seulement dans une VM émulée, où le premier lancement, préparation du préfixe
-  comprise, a pris environ 14 minutes ; pas encore essayé sur une vraie machine arm64 (voir [État du projet](#état-du-projet)).
-- **Bac à sable** : chaque processus Wine tourne dans bubblewrap, sans bus D-Bus, avec un dossier
-  personnel en **liste blanche**. Le programme ne voit que vos dossiers de données (`Documents`,
-  `Téléchargements`, `Bureau`, `Images`, `Musique`, `Vidéos` et leurs équivalents anglais), où il
-  peut écrire, et son propre préfixe ; en lecture seule : vos polices, vos réglages de dossiers XDG,
-  le cookie X11 (`~/.Xauthority`) et le dossier du programme lancé ; `~/.cache` est remplacé par un
-  dossier vide et jetable. Tout le reste (clés SSH,
-  identifiants IA, Claude Code, réglages du bureau, autres préfixes…) lui est invisible. Il garde le réseau et l'affichage X11 : ne lancez que des programmes
-  de confiance (voir [docs/securite.md](docs/securite.md#risques-résiduels)).
-- **Préfixes** : un modèle partagé par utilisateur et par version de Wine, plus une couche d'environ
-  3 Mio par application. En cas d'échec, l'assistant propose des correctifs pris dans une liste
-  fermée (composants winetricks, DLL, version de Windows, bureau virtuel), que vous confirmez.
+- **amd64**: Debian's Wine 10.0, 32- and 64-bit programs. The i386 architecture, needed for 32-bit
+  programs, is enabled only when Wine is installed.
+- **arm64**: Hangover 11.0 (native ARM64 Wine, x86 code emulated by FEX or Box64), 32- and 64-bit
+  programs. Verified only in an emulated VM, where the first launch, including prefix preparation,
+  took about 14 minutes; not yet tried on a real arm64 machine (see
+  [Project status](#project-status)).
+- **Sandbox**: each Wine process runs in bubblewrap, without D-Bus, with an **allowlisted**
+  home directory. The program sees only your data folders (`Documents`, `Téléchargements`, `Bureau`,
+  `Images`, `Musique`, `Vidéos` and their English equivalents), where it can write, and its own
+  prefix; read-only: your fonts, your XDG folder settings, the X11 cookie (`~/.Xauthority`) and the
+  folder of the launched program; `~/.cache` is replaced by an empty, throwaway folder. Everything
+  else (SSH keys, AI credentials, Claude Code, desktop settings, other prefixes…) is invisible to it.
+  It keeps network access and the X11 display: only run programs you trust (see
+  [docs/securite.md](docs/securite.md#risques-résiduels)).
+- **Prefixes**: one shared template per user and per Wine version, plus a layer of about 3 MiB per
+  application. On failure, the assistant suggests fixes taken from a closed list (winetricks
+  components, DLLs, Windows version, virtual desktop), which you confirm.
 
-Détails, limites et suppression d'un préfixe : [docs/applications-windows.md](docs/applications-windows.md).
+Details, limits and removing a prefix: [docs/applications-windows.md](docs/applications-windows.md).
 
-## Construire depuis les sources
+## Building from source
 
-**Hôte** : Ubuntu 24.04 ou Debian 13, droits root (mkosi, binfmt_misc). Outils nécessaires : Rust ≥ 1.95
-([rustup](https://rustup.rs) ; la CI utilise 1.100.1), mkosi 25.3, `qemu-utils`, `debian-archive-keyring`, `grub-common`
-(+ `grub-pc-bin` sur amd64), `dosfstools`, `mtools`, `xorriso` ou `genisoimage`, `bubblewrap`,
-`dpkg-dev`. Pour les tests : `qemu-system-x86` + `ovmf`, ou `qemu-system-arm` + `qemu-efi-aarch64`,
-ainsi que `freerdp3-x11`, `xvfb`, `imagemagick`, `python3` (et `shellcheck` pour `test-static.sh`).
-Pour construire arm64 sur un hôte x86-64 : `qemu-user-static`, `gcc-aarch64-linux-gnu`,
-`rustup target add aarch64-unknown-linux-gnu`, et les bibliothèques de développement arm64 de
-fontconfig et freetype pour `osmose-shell` (ou un *sysroot* indiqué par `OSMOSE_ARM64_SYSROOT`,
-préparé par `scripts/arm64-sysroot.sh` avec `mmdebstrap`).
+**Host**: Ubuntu 24.04 or Debian 13, root privileges (mkosi, binfmt_misc). Required tools: Rust ≥ 1.95
+([rustup](https://rustup.rs); CI uses 1.100.1), mkosi 25.3, `qemu-utils`, `debian-archive-keyring`,
+`grub-common` (+ `grub-pc-bin` on amd64), `dosfstools`, `mtools`, `xorriso` or `genisoimage`,
+`bubblewrap`, `dpkg-dev`. For the tests: `qemu-system-x86` + `ovmf`, or `qemu-system-arm` +
+`qemu-efi-aarch64`, plus `freerdp3-x11`, `xvfb`, `imagemagick`, `python3` (and `shellcheck` for
+`test-static.sh`). To build arm64 on an x86-64 host: `qemu-user-static`, `gcc-aarch64-linux-gnu`,
+`rustup target add aarch64-unknown-linux-gnu`, and the arm64 development libraries of fontconfig and
+freetype for `osmose-shell` (or a *sysroot* given by `OSMOSE_ARM64_SYSROOT`, prepared by
+`scripts/arm64-sysroot.sh` with `mmdebstrap`).
 
 ```sh
-# mkosi 25.3 dans un environnement Python isolé
+# mkosi 25.3 in an isolated Python environment
 sudo python3 -m venv /opt/mkosi-venv
 sudo /opt/mkosi-venv/bin/pip install "git+https://github.com/systemd/mkosi.git@v25.3"
 sudo ln -sf /opt/mkosi-venv/bin/mkosi /usr/local/bin/mkosi
 
 git clone https://github.com/osaighi/osmose && cd osmose
 
-# Image : paquets .deb (packaging/build-deb.sh) puis mkosi
-sudo env OSMOSE_STRICT=1 scripts/build.sh amd64   # → dist/osmose-vps-amd64.raw et .qcow2 (+ .sha256)
-# (si cargo n'est installé que pour votre utilisateur :
+# Image: .deb packages (packaging/build-deb.sh), then mkosi
+sudo env OSMOSE_STRICT=1 scripts/build.sh amd64   # → dist/osmose-vps-amd64.raw and .qcow2 (+ .sha256)
+# (if cargo is installed for your user only:
 #   packaging/build-deb.sh amd64 && sudo env OSMOSE_SKIP_DEB=1 scripts/build.sh amd64)
 
-# arm64 depuis un hôte x86-64 : sysroot pour osmose-shell, puis même commande
-scripts/arm64-sysroot.sh /chemin/sysroot-arm64
-sudo env OSMOSE_STRICT=1 OSMOSE_ARM64_SYSROOT=/chemin/sysroot-arm64 scripts/build.sh arm64
+# arm64 from an x86-64 host: sysroot for osmose-shell, then the same command
+scripts/arm64-sysroot.sh /path/to/sysroot-arm64
+sudo env OSMOSE_STRICT=1 OSMOSE_ARM64_SYSROOT=/path/to/sysroot-arm64 scripts/build.sh arm64
 
-# Démarrer l'image comme un petit VPS (1 Gio, 2 vCPU ; KVM si disponible)
-scripts/run-qemu.sh amd64          # --detach pour l'arrière-plan, --stop pour l'arrêter
+# Boot the image as a small VPS (1 GiB, 2 vCPUs; KVM if available)
+scripts/run-qemu.sh amd64          # --detach to run in the background, --stop to stop it
 ssh -i tests/out/vm-amd64/id_ed25519 -p 2222 osmose@127.0.0.1
 
 # Tests
 cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
-sudo scripts/test-static.sh        # scripts, nftables, sudo, osmose-passwd, paquets, publication (sans VM)
-sudo scripts/test-e2e.sh amd64 --quick   # VM : sections base et remote (démarrage, sécurité, budgets, RDP)
-sudo scripts/test-e2e.sh amd64           # toutes les sections : base, remote, desktop, wine, ai
-sudo scripts/test-e2e.sh amd64 --sections base,wine   # une partie seulement
+sudo scripts/test-static.sh        # scripts, nftables, sudo, osmose-passwd, packages, publishing (no VM)
+sudo scripts/test-e2e.sh amd64 --quick   # VM: base and remote sections (boot, security, budgets, RDP)
+sudo scripts/test-e2e.sh amd64           # all sections: base, remote, desktop, wine, ai
+sudo scripts/test-e2e.sh amd64 --sections base,wine   # only some sections
 ```
 
-- `OSMOSE_STRICT=1` fait échouer la construction s'il manque un binaire. La CI le pose toujours, avec
-  `OSMOSE_CARGO_FLAGS=--locked` (dépendances exactement celles de `Cargo.lock`).
-- Durées mesurées sur la machine de développement (4 cœurs partagés, sans KVM) : construction amd64
-  324 s, arm64 1 602 s (compilation croisée puis mkosi émulé, pendant le test complet amd64) ;
-  `test-e2e.sh` complet sur amd64 1 629 s, `--quick` sur arm64 777 s, `--sections base,wine` sur
-  arm64 3 208 s.
-- `scripts/test-static.sh` vérifie aussi que les paquets de `dist/` correspondent aux sources
-  actuelles (champ `Osmose-Sources`) : reconstruisez-les après toute modification.
-- Dans la VM de test, les ports de l'hôte `127.0.0.1` sont redirigés : 2222 vers SSH, 51820/udp vers
-  WireGuard, 13389 vers RDP. Les variables `OSMOSE_VM_MEM`, `OSMOSE_VM_CPUS` et `OSMOSE_VM_DISK`
-  modifient la machine.
-- Les sections qui installent des paquets dans la VM (`apt-get update`, `wine`) ont besoin du réseau.
-  Derrière un mandataire, indiquez-le tel que la VM le voit, avec son autorité de certification :
-  `sudo env OSMOSE_APT_PROXY=http://10.0.2.2:<port> OSMOSE_APT_CAINFO=<fichier.crt> scripts/test-e2e.sh amd64`.
-- Sans KVM, QEMU 8.x émule mal une instruction quand la protection SMAP est active, ce qui tuait Wine :
-  `scripts/run-qemu.sh` lance donc amd64 avec `-cpu max,smap=off` en émulation. Cela ne concerne que les
-  tests dans QEMU.
-- Les détails de l'image sont dans [image/README.md](image/README.md).
+- `OSMOSE_STRICT=1` makes the build fail if a binary is missing. CI always sets it, together with
+  `OSMOSE_CARGO_FLAGS=--locked` (dependencies exactly as in `Cargo.lock`).
+- Durations measured on the development machine (4 shared cores, no KVM): amd64 build 324 s, arm64
+  1,602 s (cross-compilation, then emulated mkosi, while the full amd64 test was running); full
+  `test-e2e.sh` on amd64 1,629 s, `--quick` on arm64 777 s, `--sections base,wine` on arm64 3,208 s.
+- `scripts/test-static.sh` also checks that the packages in `dist/` match the current sources
+  (`Osmose-Sources` field): rebuild them after any change.
+- For the test VM, ports on the host's `127.0.0.1` are forwarded: 2222 to SSH, 51820/udp to
+  WireGuard, 13389 to RDP. The `OSMOSE_VM_MEM`, `OSMOSE_VM_CPUS` and `OSMOSE_VM_DISK` variables
+  adjust the VM.
+- The sections that install packages in the VM (`apt-get update`, `wine`) need network access.
+  Behind a proxy, specify it as the VM sees it, along with its certificate authority:
+  `sudo env OSMOSE_APT_PROXY=http://10.0.2.2:<port> OSMOSE_APT_CAINFO=<file.crt> scripts/test-e2e.sh amd64`.
+- Without KVM, QEMU 8.x mis-emulates an instruction when SMAP protection is active, which killed
+  Wine: `scripts/run-qemu.sh` therefore starts amd64 with `-cpu max,smap=off` under emulation. This
+  only affects tests in QEMU.
+- Image details are in [image/README.md](image/README.md).
 
-## Budgets de ressources
+## Resource budgets
 
-Vérifiés par `scripts/test-e2e.sh` (VM neuve de 1 Gio, 2 vCPU, disque de 8 Gio, QEMU sans KVM), sur
-les images de la dernière vérification :
+Verified by `scripts/test-e2e.sh` (fresh 1 GiB VM, 2 vCPUs, 8 GiB disk, QEMU without KVM), on the
+images from the last verification:
 
-| Mesure | Budget | amd64 mesuré | arm64 mesuré |
+| Metric | Budget | amd64 measured | arm64 measured |
 |---|---|---|---|
-| RAM utilisée sans session | ≤ 110 Mio | 99 Mio | 87 à 88 Mio |
-| RAM utilisée avec une session RDP au repos | ≤ 230 Mio | 168 Mio | non mesuré* |
-| Disque utilisé (sans Wine) | ≤ 900 Mio | 784 Mio | 771 Mio |
-| Disque utilisé après `apt-get update` | ≤ 900 Mio | 837 Mio | 823 Mio |
-| Image qcow2 compressée | ≤ 350 Mio | 325 Mio | 314 Mio |
-| `osmosed` au repos (RSS) | ≤ 15 Mio | 7 Mio | non mesuré* |
+| RAM used without a session | ≤ 110 MiB | 99 MiB | 87 to 88 MiB |
+| RAM used with an idle RDP session | ≤ 230 MiB | 168 MiB | not measured* |
+| Disk used (without Wine) | ≤ 900 MiB | 784 MiB | 771 MiB |
+| Disk used after `apt-get update` | ≤ 900 MiB | 837 MiB | 823 MiB |
+| Compressed qcow2 image | ≤ 350 MiB | 325 MiB | 314 MiB |
+| `osmosed` idle (RSS) | ≤ 15 MiB | 7 MiB | not measured* |
 
-\* La section `desktop` n'a tourné que sur amd64 (arm64 : sections `base`, `remote` et `wine`).
+\* The `desktop` section has only run on amd64 (arm64: `base`, `remote` and `wine` sections).
 
-Le paquet `osmose` occupe 39 924 Kio une fois installé sur amd64 (36 388 Kio sur arm64), et
-`osmose-base` 388 Kio. Le plus gros poste de l'image reste Mesa et LLVM (environ 165 Mio), tirés par
-le serveur X de xorgxrdp.
+The `osmose` package takes 39,924 KiB once installed on amd64 (36,388 KiB on arm64), and
+`osmose-base` 388 KiB. The largest item in the image is still Mesa and LLVM (about 165 MiB), pulled
+in by the xorgxrdp X server.
 
-**Wine** n'est pas compris : il s'installe à la demande. Mesures dans les VM de test (émulation sans
-KVM : un vrai serveur est nettement plus rapide) :
+**Wine** is not included: it is installed on demand. Measurements in the test VMs (emulation without
+KVM: a real server is much faster):
 
-| | amd64 (Wine 10.0 de Debian, i386 compris) | arm64 (Hangover 11.0) |
+| | amd64 (Debian's Wine 10.0, i386 included) | arm64 (Hangover 11.0) |
 |---|---|---|
-| Durée de l'installation (`osm wine install`) | 738 s | 1 167 s |
-| Installation sur le disque système | +1 604 Mio (175 paquets i386) | +2 244 Mio |
-| Modèle de préfixe, une fois par utilisateur et par version de Wine | ~1,36 Gio | ~2,0 Gio |
-| Coût par application Windows | ~3 Mio | ~3 Mio |
-| Premier lancement (création du modèle comprise) | 137 s | 842 s** |
-| Lancements suivants | 11 à 15 s | 66 à 74 s |
-| Mémoire utilisée au plus pendant un petit programme | 217 à 233 Mio (244 Mio au premier lancement) | 122 à 139 Mio (247 Mio au premier lancement) |
+| Installation time (`osm wine install`) | 738 s | 1,167 s |
+| Installed size on the system disk | +1,604 MiB (175 i386 packages) | +2,244 MiB |
+| Prefix template, once per user and per Wine version | ~1.36 GiB | ~2.0 GiB |
+| Cost per Windows application | ~3 MiB | ~3 MiB |
+| First launch (template creation included) | 137 s | 842 s** |
+| Subsequent launches | 11 to 15 s | 66 to 74 s |
+| Peak memory used while running a small program | 217 to 233 MiB (244 MiB on first launch) | 122 to 139 MiB (247 MiB on first launch) |
 
-\*\* Sur arm64 émulé, le `wineboot` lancé par Osmose se termine avec le code 53 quand Wine cesse
-d'attendre la fin de la préparation (5 minutes) ; la préparation continue jusqu'au bout et le modèle,
-complet, est gardé avec un avertissement (voir
+\*\* On emulated arm64, the `wineboot` started by Osmose exits with code 53 when Wine stops waiting
+for the preparation to finish (5 minutes); the preparation goes on to completion and the template,
+which is complete, is kept with a warning (see
 [docs/applications-windows.md](docs/applications-windows.md#arm64--préparation-du-préfixe)).
 
-Après l'installation de Wine et quatre petits programmes, la VM amd64 utilisait 3 829 Mio de disque,
-et la VM arm64 5 112 Mio. La mémoire au repos mesurée à la fin des tests Wine était de 153 Mio sur
-amd64 (après les sections `desktop` et `ai` ; la session RDP restée ouverte en est probablement la
-cause, non vérifié) et de 94 Mio sur arm64.
+After installing Wine and four small programs, the amd64 VM used 3,829 MiB of disk, and the arm64
+VM 5,112 MiB. The idle memory measured at the end of the Wine tests was 153 MiB on amd64 (after the
+`desktop` and `ai` sections; the RDP session left open is probably the cause, not verified) and
+94 MiB on arm64.
 
-## Feuille de route
+## Roadmap
 
-Après le jalon 1 : ISO de bureau et installateur pour PC, passage à Wayland (labwc) avec un agent
-polkit, Wine WoW64 sans multiarch i386, Flatpak et distrobox à la demande, dépôt apt Osmose signé et
-mises à jour, petit agent de métadonnées en Rust à la place de cloud-init, Secure Boot, petit modèle
-local hors ligne, interface adaptative, accès web HTTPS optionnel. Détails :
+After milestone 1: desktop ISO and installer for PCs, move to Wayland (labwc) with a polkit agent,
+WoW64 Wine without i386 multiarch, Flatpak and distrobox on demand, signed Osmose apt repository and
+updates, small Rust metadata agent replacing cloud-init, Secure Boot, small offline local model,
+adaptive interface, optional HTTPS web access. Details:
 [docs/feuille-de-route.md](docs/feuille-de-route.md).
 
 ## Documentation
 
-- [docs/architecture.md](docs/architecture.md) : composants, propriété des fichiers, contrats, risques résiduels
-- [docs/securite.md](docs/securite.md) : modèle de menace, défenses, limites connues
-- [docs/conformite-ia.md](docs/conformite-ia.md) : règles des fournisseurs IA, actions des mainteneurs
-- [docs/acces-distant.md](docs/acces-distant.md) : WireGuard + RDP pour chaque système, connexion ChatGPT, dépannage
-- [docs/applications-windows.md](docs/applications-windows.md) : Wine, Hangover, bac à sable, préfixes, correctifs
-- [docs/feuille-de-route.md](docs/feuille-de-route.md) : prochaines étapes
-- [image/README.md](image/README.md) : construction de l'image (mkosi), démarrage, premier démarrage
-- [CONTRIBUTING.md](CONTRIBUTING.md) : contribuer ; [SECURITY.md](SECURITY.md) : signaler une vulnérabilité
+Apart from image/README.md, these documents are in French:
 
-## Contribuer
+- [docs/architecture.md](docs/architecture.md): components, file ownership, contracts, residual risks
+- [docs/securite.md](docs/securite.md): threat model, defenses, known limits
+- [docs/conformite-ia.md](docs/conformite-ia.md): AI provider rules, maintainer actions
+- [docs/acces-distant.md](docs/acces-distant.md): WireGuard + RDP for each system, ChatGPT sign-in, troubleshooting
+- [docs/applications-windows.md](docs/applications-windows.md): Wine, Hangover, sandbox, prefixes, fixes
+- [docs/feuille-de-route.md](docs/feuille-de-route.md): next steps
+- [image/README.md](image/README.md): building the image (mkosi), boot, first boot
+- [CONTRIBUTING.md](CONTRIBUTING.md): contributing; [SECURITY.md](SECURITY.md): reporting a vulnerability
 
-Les contributions sont bienvenues : code, tests, documentation, retours d'hébergeurs. Les règles
-(propriété des composants, langues, sécurité, données personnelles, vérifications avant une *pull
-request*) sont dans [CONTRIBUTING.md](CONTRIBUTING.md).
+## Contributing
 
-**Vulnérabilités** : ne les publiez pas dans une *issue*. Signalez-les en privé par le signalement
-privé de GitHub (onglet *Security* du dépôt, « Report a vulnerability »), voir
+Contributions are welcome: code, tests, documentation, feedback from hosting providers. The rules
+(component ownership, languages, security, personal data, checks before a *pull request*) are in
+[CONTRIBUTING.md](CONTRIBUTING.md).
+
+**Vulnerabilities**: do not post them in an *issue*. Report them privately through GitHub's
+private vulnerability reporting (the repository's *Security* tab, "Report a vulnerability"), see
 [SECURITY.md](SECURITY.md).
 
-## Licence
+## License
 
-Osmose est distribué sous licence **GPL-3.0-or-later** (voir [LICENSE](LICENSE)).
+Osmose is distributed under the **GPL-3.0-or-later** license (see [LICENSE](LICENSE)).
 
-Les binaires d'Osmose incluent des bibliothèques Rust tierces, liées statiquement, sous leurs
-propres licences (MIT, Apache-2.0, BSD, ISC, Unicode-3.0…). Le shell graphique `osmose-shell`
-utilise **Slint**, proposé sous plusieurs licences : Osmose l'utilise sous **GPL-3.0-only**, si bien
-que le binaire `osmose-shell` est distribué sous GPL-3.0 (version 3 seulement), ce qui est
-compatible avec la licence du projet. Sur un système Osmose, les avis de licence se trouvent dans
-`/usr/share/doc/osmose/copyright`, `/usr/share/doc/osmose-base/copyright` et
-`/usr/share/osmose/licences/dependances-rust.txt.gz` (liste des bibliothèques Rust et de leurs
-textes de licence, produite à la construction par `packaging/third-party-notices.py`).
+The Osmose binaries include third-party Rust libraries, statically linked, under their own licenses
+(MIT, Apache-2.0, BSD, ISC, Unicode-3.0…). The graphical shell `osmose-shell` uses **Slint**, which
+is offered under several licenses: Osmose uses it under **GPL-3.0-only**, so the `osmose-shell`
+binary is distributed under GPL-3.0 (version 3 only), which is compatible with the project's
+license. On an Osmose system, the license notices are in `/usr/share/doc/osmose/copyright`,
+`/usr/share/doc/osmose-base/copyright` and `/usr/share/osmose/licences/dependances-rust.txt.gz`
+(list of the Rust libraries and their license texts, produced at build time by
+`packaging/third-party-notices.py`).
 
-Les paquets Debian inclus dans l'image gardent leurs licences respectives. Wine et Hangover sont
-installés à la demande, sous leurs propres licences. Claude Code et l'outil `ant` ne sont **pas**
-distribués par Osmose : ils se téléchargent depuis Anthropic, à votre demande, selon les conditions
-d'Anthropic. Les images (qcow2, raw) contiennent des paquets Debian, dont certains sous GPL : qui
-redistribue une image doit, selon ces licences, donner aussi accès aux sources correspondantes. Le
-manifeste des paquets (`osmose-vps-<arch>.manifest.json`) accompagne chaque image ; les sources
-correspondantes se retrouvent sur <https://snapshot.debian.org> à partir des noms et versions qu'il
-liste (voir les actions des mainteneurs dans
-[docs/conformite-ia.md](docs/conformite-ia.md#actions-pour-les-mainteneurs)). Osmose n'est ni
-affilié à OpenAI ni à Anthropic, ni approuvé par eux. ChatGPT, Claude et Claude Code sont des
-marques de leurs propriétaires respectifs.
+The Debian packages included in the image keep their respective licenses. Wine and Hangover are
+installed on demand, under their own licenses. Claude Code and the `ant` tool are **not**
+distributed by Osmose: they are downloaded from Anthropic, at your request, under Anthropic's terms.
+The images (qcow2, raw) contain Debian packages, some of them under the GPL: under those licenses,
+anyone who redistributes an image must also provide access to the corresponding sources. The
+package manifest (`osmose-vps-<arch>.manifest.json`) accompanies each image; the corresponding
+sources can be found on <https://snapshot.debian.org> from the names and versions it lists (see the
+maintainer actions in [docs/conformite-ia.md](docs/conformite-ia.md#actions-pour-les-mainteneurs)).
+Osmose is neither affiliated with nor endorsed by OpenAI or Anthropic. ChatGPT, Claude and Claude
+Code are trademarks of their respective owners.
