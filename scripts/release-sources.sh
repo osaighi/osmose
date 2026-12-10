@@ -162,7 +162,7 @@ do_check() {
     shopt -s nullglob dotglob
     for f in "$DIR"/osmose-vps-*; do
         name=${f##*/}
-        image_names | grep -qxF -- "$name" || die "fichier inattendu : ${name//[^A-Za-z0-9._-]/?}"
+        image_names | grep -xF -- "$name" >/dev/null || die "fichier inattendu : ${name//[^A-Za-z0-9._-]/?}"
     done
     shopt -u nullglob dotglob
 
@@ -367,7 +367,7 @@ do_fetch() {
     shopt -s nullglob dotglob
     for f in "$DIR"/*; do
         name=${f##*/}
-        image_names | grep -qxF -- "$name" || die "$DIR contient déjà ${name//[^A-Za-z0-9._-]/?} : dossier neuf attendu (8 fichiers des images)"
+        image_names | grep -xF -- "$name" >/dev/null || die "$DIR contient déjà ${name//[^A-Za-z0-9._-]/?} : dossier neuf attendu (8 fichiers des images)"
     done
     shopt -u nullglob dotglob
     for name in tar xz sha256sum apt-get df; do

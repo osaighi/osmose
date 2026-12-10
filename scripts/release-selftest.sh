@@ -16,8 +16,11 @@
 #     none → create --draft … upload … edit --draft=false (en dernier) ; published → aucune
 #     écriture ; contenu publié différent, plusieurs releases, étiquette déplacée → échec ;
 #     brouillon existant du même run : fichiers en trop supprimés ; brouillon aux images d'un
-#     autre run ou déjà publié → échec sans écriture ; brouillon publié par un tiers pendant les
-#     envois → arrêt avant l'envoi suivant.
+#     autre run ou déjà publié → échec sans écriture ; brouillon publié par un tiers ou remplacé
+#     (autre identifiant) pendant les envois → arrêt dès la lecture suivante, avant l'envoi
+#     suivant ; délai de GitHub (brouillon absent de la liste juste après sa création, ou d'une
+#     liste pendant les envois) → mêmes écritures que sans délai ; brouillon jamais listé, ou
+#     supprimé pendant les envois → arrêt après 10 lectures, sans écriture de plus.
 # Le dépôt n'est jamais modifié : les scripts sont copiés dans un dépôt git synthétique.
 #
 # Usage : scripts/release-selftest.sh   (root ou non ; coreutils, tar, xz, python3, git ;
@@ -65,7 +68,7 @@ export GIT_AUTHOR_DATE="2026-01-01T00:00:00Z" GIT_COMMITTER_DATE="2026-01-01T00:
 unset http_proxy HTTP_PROXY GITHUB_OUTPUT GITHUB_STEP_SUMMARY OSMOSE_SOURCES_PART_MAX OSMOSE_RELEASE_WORK
 export no_proxy=127.0.0.1,localhost NO_PROXY=127.0.0.1,localhost
 export GITHUB_REPOSITORY=example/osmose GITHUB_SERVER_URL=https://github.com GITHUB_RUN_ID=4242 GH_TOKEN=fake
-export OSMOSE_RELEASE_RETRY_SLEEP=0 OSMOSE_SNAPSHOT_RETRY_SLEEP=0 OSMOSE_RELEASE_MIN_FREE=1
+export OSMOSE_RELEASE_RETRY_SLEEP=0 OSMOSE_RELEASE_LOOKUP_SLEEP=0 OSMOSE_SNAPSHOT_RETRY_SLEEP=0 OSMOSE_RELEASE_MIN_FREE=1
 export FAKEGH_DIR="$TMP/gh" FAKE_LOG_DIR="$TMP/logs" FAKE_APT_POOL="$TMP/apt-pool"
 mkdir -p "$FAKEGH_DIR/assets" "$FAKE_LOG_DIR" "$TMP/bin" "$TMP/work"
 export PATH="$TMP/bin:$PATH"
@@ -263,7 +266,14 @@ def api(argv):
     p = path[len(prefix):]
     parts = p.split("/")
     if method == "GET" and p == "releases?per_page=100":
-        rels = [public_release(r) for r in S["releases"]]
+        # Délai de GitHub : une release de champ « hidden » = N manque aux N listes suivantes.
+        rels = []
+        for r in S["releases"]:
+            if r.get("hidden", 0) > 0:
+                r["hidden"] -= 1
+            else:
+                rels.append(public_release(r))
+        save()
         # Une page par release, concaténées (format de « gh api --paginate » sans fusion).
         sys.stdout.write("".join(json.dumps([r]) for r in rels) if rels else "[]")
     elif method == "GET" and len(parts) == 3 and parts[0] == "releases" and parts[2] == "assets?per_page=100":
@@ -335,7 +345,8 @@ def release(argv):
             S["notes"] = f.read()
         S["releases"].append({"id": new_id(), "tag_name": tag, "draft": opts.get("draft") is True,
                               "prerelease": opts.get("prerelease") is True,
-                              "name": opts.get("title", tag), "assets": []})
+                              "name": opts.get("title", tag), "assets": [],
+                              "hidden": S.get("hide_created", 0)})
     elif sub == "edit":
         r = by_tag(tag)
         if "draft" in opts:
@@ -374,6 +385,17 @@ def release(argv):
             S["publish_after_uploads"] -= 1
             if S["publish_after_uploads"] == 0:
                 r["draft"], r["published_at"] = False, "2026-01-01T00:00:00Z"
+        # Brouillon supprimé puis recréé par un tiers (autre identifiant) après N envois.
+        if S.get("replace_after_uploads"):
+            S["replace_after_uploads"] -= 1
+            if S["replace_after_uploads"] == 0:
+                r["id"], r["assets"] = new_id(), []
+        # Après N envois, brouillon absent des « hide_lists » listes suivantes (délai de GitHub ;
+        # suppression si elles sont plus nombreuses que les lectures du script).
+        if S.get("hide_after_uploads"):
+            S["hide_after_uploads"] -= 1
+            if S["hide_after_uploads"] == 0:
+                r["hidden"] = S.get("hide_lists", 1)
     else:
         fail(f"sous-commande inattendue : {sub}")
     save()
@@ -410,7 +432,16 @@ exec(code)
 json.dump(S, open(path, "w"))
 EOF
 }
-gh_writes() { grep -E '^(release (create|upload|edit|delete|delete-asset)( |$)|api .*(-X|--method) (POST|PATCH|PUT|DELETE))' "$FAKEGH_DIR/log"; }
+GH_WRITE_RE='^(release (create|upload|edit|delete|delete-asset)( |$)|api .*(-X|--method) (POST|PATCH|PUT|DELETE))'
+gh_writes() { grep -E "$GH_WRITE_RE" "$FAKEGH_DIR/log"; }
+# Écritures, chemin du fichier de notes (dossier temporaire du script) masqué.
+gh_seq() { gh_writes | sed 's/ --notes-file [^ ]*\( \|$\)/ --notes-file -\1/'; }
+# Nombre de lectures de la liste des releases après la dernière écriture.
+gh_lists_after_writes() {
+    local last
+    last=$(grep -nE "$GH_WRITE_RE" "$FAKEGH_DIR/log" | tail -n 1 | cut -d: -f1)
+    tail -n +"$((${last:-0} + 1))" "$FAKEGH_DIR/log" | grep -cxF 'api --paginate repos/example/osmose/releases?per_page=100'
+}
 gh_reset
 
 # ------------------------------------------------------------------ données synthétiques
@@ -1089,14 +1120,70 @@ else
     fail "publish : brouillon non repris : écritures : $writes $(gh_writes | tr '\n' ';')"
 fi
 
-# Brouillon publié à la main pendant les envois : plus aucune écriture après.
+# Brouillon publié à la main, ou remplacé par un autre brouillon (autre identifiant), pendant les
+# envois : arrêt dès la première lecture qui le voit (pas de relecture), plus aucune écriture.
 gh_reset
 gh_state 'S["publish_after_uploads"] = 3'
 expect_fail "publish : brouillon publié par un tiers pendant les envois → arrêt" 'a changé' "$RP" publish "$TMP/a" "$TAG"
-if [ "$(grep -c '^release upload ' "$FAKEGH_DIR/log")" -eq 3 ] && [ "$(gh_writes | grep -vc '^release upload ')" -eq 1 ]; then
-    pass "publish : publié par un tiers : aucune écriture après la publication"
+if [ "$(grep -c '^release upload ' "$FAKEGH_DIR/log")" -eq 3 ] && [ "$(gh_writes | grep -vc '^release upload ')" -eq 1 ] &&
+    [ "$(gh_lists_after_writes)" -eq 1 ]; then
+    pass "publish : publié par un tiers : arrêt dès la première lecture, aucune écriture après la publication"
 else
-    fail "publish : publié par un tiers : $(gh_writes | tr '\n' ';')"
+    fail "publish : publié par un tiers : $(gh_lists_after_writes) lectures après $(gh_writes | tr '\n' ';')"
+fi
+gh_reset
+gh_state 'S["replace_after_uploads"] = 3'
+expect_fail "publish : brouillon remplacé (autre identifiant) pendant les envois → arrêt" 'a changé' "$RP" publish "$TMP/a" "$TAG"
+if [ "$(grep -c '^release upload ' "$FAKEGH_DIR/log")" -eq 3 ] && [ "$(gh_writes | grep -vc '^release upload ')" -eq 1 ] &&
+    [ "$(gh_lists_after_writes)" -eq 1 ]; then
+    pass "publish : brouillon remplacé : arrêt dès la première lecture, aucune écriture après"
+else
+    fail "publish : brouillon remplacé : $(gh_lists_after_writes) lectures après $(gh_writes | tr '\n' ';')"
+fi
+
+# Délai de GitHub entre une écriture et la liste des releases : séquence de référence (sans
+# délai ni échec), puis brouillon créé absent des 2 premières listes, puis absent d'une liste
+# pendant les envois : publié avec les mêmes écritures (un seul create).
+gh_reset
+expect_ok "publish : état none → publiée (référence, sans délai)" "$RP" publish "$TMP/a" "$TAG"
+gh_seq > "$TMP/writes-ref"
+gh_reset
+gh_state 'S["hide_created"] = 2'
+expect_ok "publish : brouillon créé absent des 2 premières listes (délai de GitHub) → publiée" "$RP" publish "$TMP/a" "$TAG"
+if [ "$(grep -c '^release create ' "$FAKEGH_DIR/log")" -eq 1 ] && gh_seq | cmp -s - "$TMP/writes-ref" &&
+    [ "$(grep -c 'absente de la liste' "$TMP/out")" -eq 2 ] && [ "$("$RP" state "$TMP/a" "$TAG" 2>/dev/null)" = published ]; then
+    pass "publish : délai après la création : un seul create, mêmes écritures que sans délai, 2 attentes journalisées"
+else
+    fail "publish : délai après la création : $(gh_seq | tr '\n' ';')"
+fi
+gh_reset
+gh_state 'S["hide_after_uploads"], S["hide_lists"] = 3, 1'
+expect_ok "publish : brouillon absent d'une liste pendant les envois (délai de GitHub) → publiée" "$RP" publish "$TMP/a" "$TAG"
+if gh_seq | cmp -s - "$TMP/writes-ref" && [ "$(grep -c 'absente de la liste' "$TMP/out")" -eq 1 ] &&
+    [ "$("$RP" state "$TMP/a" "$TAG" 2>/dev/null)" = published ]; then
+    pass "publish : délai pendant les envois : mêmes écritures que sans délai"
+else
+    fail "publish : délai pendant les envois : $(gh_seq | tr '\n' ';')"
+fi
+
+# Brouillon jamais listé après sa création, ou supprimé pendant les envois : 10 lectures, puis
+# arrêt sans autre écriture.
+gh_reset
+gh_state 'S["hide_created"] = 1000'
+expect_fail "publish : brouillon créé jamais listé → échec" 'brouillon introuvable après sa création' "$RP" publish "$TMP/a" "$TAG"
+if [ "$(gh_writes | wc -l)" -eq 1 ] && gh_writes | grep -q '^release create ' && [ "$(gh_lists_after_writes)" -eq 10 ]; then
+    pass "publish : brouillon jamais listé : 10 lectures, aucune écriture après le create"
+else
+    fail "publish : brouillon jamais listé : $(gh_lists_after_writes) lectures après $(gh_writes | tr '\n' ';')"
+fi
+gh_reset
+gh_state 'S["hide_after_uploads"], S["hide_lists"] = 3, 1000'
+expect_fail "publish : brouillon supprimé pendant les envois → arrêt" 'a changé' "$RP" publish "$TMP/a" "$TAG"
+if [ "$(grep -c '^release upload ' "$FAKEGH_DIR/log")" -eq 3 ] && [ "$(gh_writes | grep -vc '^release upload ')" -eq 1 ] &&
+    [ "$(gh_lists_after_writes)" -eq 10 ]; then
+    pass "publish : brouillon supprimé : 10 lectures, aucune écriture après"
+else
+    fail "publish : brouillon supprimé : $(gh_lists_after_writes) lectures après $(gh_writes | tr '\n' ';')"
 fi
 
 gh_reset

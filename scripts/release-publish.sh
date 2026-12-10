@@ -20,12 +20,18 @@
 #            noms et des empreintes publiées, contrôle de l'étiquette distante (= $GITHUB_SHA), et
 #            en dernier seulement : publication du brouillon (--draft=false). Avant chaque
 #            écriture, la release de l'étiquette doit être encore le même brouillon : une release
-#            publiée entre-temps (à la main) n'est jamais modifiée.
+#            publiée entre-temps (à la main) n'est jamais modifiée. Si la release manque à la liste
+#            de GitHub (délai de GitHub, surtout juste après la création du brouillon), la liste
+#            est lue jusqu'à 10 fois avant l'arrêt ; une autre release, ou une release publiée :
+#            arrêt aussitôt. Juste après la création, l'unique brouillon de l'étiquette est le
+#            nouveau brouillon (un seul run par étiquette à la fois : groupe de concurrence).
 #            Pre-release pour une version 0.x ou une rc. Notes de version en anglais.
 #
 # Variables d'environnement : GH_TOKEN (gh), GITHUB_REPOSITORY, GITHUB_SHA (publish),
 # GITHUB_RUN_ID et GITHUB_SERVER_URL (notes), GITHUB_OUTPUT, GITHUB_STEP_SUMMARY ;
-# OSMOSE_RELEASE_RETRY_SLEEP : pause entre deux essais d'envoi, en secondes (défaut : 30).
+# OSMOSE_RELEASE_RETRY_SLEEP : pause entre deux essais d'envoi, en secondes (défaut : 30) ;
+# OSMOSE_RELEASE_LOOKUP_SLEEP : pause entre deux lectures de la liste des releases quand celle de
+# l'étiquette en est absente, en secondes (défaut : 3).
 set -euo pipefail
 
 log() { printf '[release-publish] %s\n' "$*" >&2; }
@@ -36,6 +42,8 @@ ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 PY=(python3 -I "$ROOT/scripts/release_sources.py")
 TAG_RE='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.(0|[1-9][0-9]*))?$'
 RETRY_SLEEP=${OSMOSE_RELEASE_RETRY_SLEEP:-30}
+LOOKUP_SLEEP=${OSMOSE_RELEASE_LOOKUP_SLEEP:-3}
+LOOKUP_TRIES=10
 
 [ $# -eq 3 ] || usage
 CMD=$1
@@ -49,6 +57,7 @@ DIR=$(cd "$2" && pwd -P)
 REPO=${GITHUB_REPOSITORY:-}
 [[ $REPO =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || die "GITHUB_REPOSITORY absent ou invalide"
 [[ $RETRY_SLEEP =~ ^[0-9]+$ ]] || die "OSMOSE_RELEASE_RETRY_SLEEP invalide"
+[[ $LOOKUP_SLEEP =~ ^[0-9]+$ ]] || die "OSMOSE_RELEASE_LOOKUP_SLEEP invalide"
 command -v python3 >/dev/null 2>&1 || die "python3 introuvable"
 
 W=$(mktemp -d "${TMPDIR:-/tmp}/osmose-publish.XXXXXX")
@@ -73,10 +82,27 @@ release_lookup() {
     [[ $REL_ID =~ ^[0-9]+$ ]] || die "identifiant de release invalide"
 }
 
+# Comme release_lookup, mais relit la liste tant que l'étiquette n'y a aucune release
+# ($LOOKUP_TRIES lectures au plus) : la liste de GitHub peut omettre quelques secondes un brouillon
+# qui vient d'être créé. Une release présente (quelle qu'elle soit) est rendue dès la lecture qui
+# la voit ; plusieurs : arrêt (release_lookup).
+release_lookup_present() {
+    local i
+    for ((i = 1; i < LOOKUP_TRIES; i++)); do
+        release_lookup
+        [ -z "$REL_ID" ] || return 0
+        log "release $TAG absente de la liste (lecture $i/$LOOKUP_TRIES, délai de GitHub ?) : nouvelle lecture dans $LOOKUP_SLEEP s"
+        sleep "$LOOKUP_SLEEP"
+    done
+    release_lookup
+}
+
 # Avant chaque écriture : la release de l'étiquette est toujours le brouillon $1, jamais publié.
+# Absente de la liste, elle y est cherchée de nouveau (délai de GitHub, ou supprimée : arrêt après
+# $LOOKUP_TRIES lectures) ; autre identifiant, plus un brouillon ou publiée : arrêt immédiat.
 still_draft() {
     local id=$1
-    release_lookup
+    release_lookup_present
     if [ "$REL_ID" != "$id" ] || [ "$REL_DRAFT" != true ] || [ "$REL_PUBLISHED" = true ]; then
         die "le brouillon $id a changé (publié, supprimé ou remplacé) : arrêt avant $2"
     fi
@@ -180,7 +206,8 @@ cmd_publish() {
             --notes-file "$W/notes.md")
         if [ "$PRERELEASE" = true ]; then args+=(--prerelease); fi
         gh "${args[@]}" >&2 < /dev/null || die "création du brouillon impossible"
-        release_lookup
+        # Le brouillon créé peut manquer un moment à la liste des releases (délai de GitHub).
+        release_lookup_present
         if [ -z "$REL_ID" ] || [ "$REL_DRAFT" != true ]; then die "brouillon introuvable après sa création"; fi
     else
         still_draft "$REL_ID" "la mise à jour des notes"
