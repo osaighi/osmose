@@ -130,6 +130,7 @@ if [ -w /dev/kvm ]; then
 fi
 
 FIRMWARE=()
+NIC=virtio-net-pci,netdev=n0
 case "$ARCH" in
     amd64)
         QEMU=qemu-system-x86_64
@@ -154,6 +155,10 @@ case "$ARCH" in
         [ -f "$VMDIR/efivars.fd" ] || cp "$vars" "$VMDIR/efivars.fd"
         FIRMWARE=(-drive "if=pflash,format=raw,unit=0,readonly=on,file=$code"
             -drive "if=pflash,format=raw,unit=1,file=$VMDIR/efivars.fd")
+        # Sans ROM d'option réseau (efi-virtio.rom, paquet ipxe-qemu, que qemu-system-arm ne
+        # fait que recommander : absent des exécuteurs ARM de la CI) : AAVMF a son propre pilote
+        # virtio-net, et la VM démarre sur son disque, jamais par le réseau.
+        NIC+=,romfile=
         ;;
 esac
 command -v "$QEMU" >/dev/null 2>&1 || die "$QEMU introuvable"
@@ -170,7 +175,7 @@ args=(
     -device virtio-blk-pci,drive=disk0,bootindex=0
     -drive "if=none,id=seed0,file=$SEED,format=raw,readonly=on"
     -device virtio-blk-pci,drive=seed0
-    -netdev "$NET" -device virtio-net-pci,netdev=n0
+    -netdev "$NET" -device "$NIC"
     -device virtio-rng-pci
     -nodefaults -display none -vga none
 )
