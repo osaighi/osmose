@@ -2,8 +2,11 @@
 
 Build: `sudo env OSMOSE_STRICT=1 scripts/build.sh <amd64|arm64>` (the `.deb` packages from
 `packaging/`, then `mkosi -C image build`). Output: `dist/osmose-vps-<arch>.raw`,
-`dist/osmose-vps-<arch>.qcow2` (compressed, with its `.sha256`) and
-`dist/osmose-vps-<arch>.manifest.json` (the image's packages and versions). Latest measurements,
+`dist/osmose-vps-<arch>.qcow2` (compressed, with its `.sha256`),
+`dist/osmose-vps-<arch>.manifest.json` (the image's packages and versions) and
+`dist/osmose-vps-<arch>.sources.tsv` (the source package of each installed package, with its
+`Built-Using`; `scripts/release-sources.sh` uses it to publish the matching Debian sources with
+the image). The build fails if the manifest or the source list is missing. Latest measurements,
 on the development machine without KVM: amd64 in 324 s (raw: 794 MiB used, qcow2: 325.5 MiB),
 arm64 in 1,602 s while an amd64 e2e test was running (797 MiB, 314.4 MiB). For arm64 from an
 x86-64 host, see `scripts/arm64-sysroot.sh` and `OSMOSE_ARM64_SYSROOT`.
@@ -26,8 +29,21 @@ therefore starts amd64 with `-cpu max,smap=off` under emulation (no effect on a 
 | `repart/<arch>/` | partitions: 512 MiB ESP (grub, kernels), 1 MiB "BIOS boot" (amd64), ext4 root shrunk to its contents (`Minimize=guess`). |
 | `mkosi.skeleton/` | the image's APT sources (HTTPS, no `deb-src`). |
 | `mkosi.sandbox/` | APT sources used during the build (same repositories; they replace the ones mkosi generates). |
-| `mkosi.postinst.chroot` | fr/en languages, locked root, check of `/etc/nftables.conf`, udev hardware database compiled into `/usr/lib/udev/hwdb.bin` (nothing to recompile on first boot), Debian initrd handed to mkosi. |
+| `mkosi.postinst.chroot` | fr/en languages, locked root, check of `/etc/nftables.conf`, udev hardware database compiled into `/usr/lib/udev/hwdb.bin` (nothing to recompile on first boot), Debian initrd handed to mkosi, source package list (`osmose-vps-<arch>.sources.tsv`, see below). |
 | `mkosi.finalize` | cleanup: translations other than fr/en, documentation, caches, everything machine-specific (keys, identifiers). |
+
+## Source package list
+
+`mkosi.postinst.chroot` reads the image's own dpkg database with `dpkg-query` and writes
+`osmose-vps-<x86-64|arm64>.sources.tsv` to mkosi's output directory; `scripts/build.sh` copies it
+to `dist/osmose-vps-<arch>.sources.tsv`. One line per package, no header, 8 tab-separated
+columns: `db:Status-Status`, `Package`, `Architecture`, `Version`, `source:Package`,
+`source:Version`, `Built-Using`, `Osmose-Sources` (digest of the Rust sources of the `osmose`
+package, empty for the other packages). The list is written before mkosi records its manifest,
+and no package is installed or removed in between as long as `RemovePackages=` stays unset:
+`scripts/release-sources.sh check` requires both lists to match. `Built-Using` is needed because
+some sources appear only there: the kernel packages, for instance, come from `linux-signed-*`
+and name the `linux` source they were built from in that field.
 
 ## Boot and kernels
 

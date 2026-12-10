@@ -351,12 +351,33 @@ Avant la première publication du dépôt, puis à chaque version :
 12. **Signalement privé des vulnérabilités.** Activer *Private vulnerability reporting* dans les
     réglages du dépôt (*Settings → Code security*) : il est désactivé par défaut, et
     [SECURITY.md](../SECURITY.md) ainsi que les formulaires d'*issue* y renvoient.
-13. **Sources des images publiées.** Les images contiennent des paquets Debian sous GPL. Avec chaque
-    image publiée (*Releases*), publier son manifeste de paquets (`osmose-vps-<arch>.manifest.json`)
-    et une offre écrite de sources, ou des pointeurs vers les sources correspondantes
-    (<https://snapshot.debian.org> aux versions du manifeste, ou un miroir des sources). Les
-    archives de Hangover republiées par la CI (`wine-sources`) sont accompagnées de l'archive de leurs
-    sources ; garder les deux ensemble.
+13. **Sources des images publiées** — *fait* (automatisé par le job `release`). Les images
+    contiennent des paquets Debian sous GPL, dont le noyau (GPLv2). Pour chaque étiquette `vX.Y.Z`,
+    la CI publie dans la même release que les images : leurs manifestes et listes de paquets
+    sources (`osmose-vps-<arch>.manifest.json`, `osmose-vps-<arch>.sources.tsv`), les paquets
+    sources Debian aux versions exactes installées (`Source` et `Built-Using` de chaque paquet,
+    noyau compris) dans `osmose-<tag>-debian-sources-<N>.tar`, les sources d'Osmose à l'étiquette
+    avec leurs crates (`osmose-<tag>-sources.tar.xz`), `SOURCES.md` et `SHA256SUMS` (voir
+    [CONTRIBUTING.md](../CONTRIBUTING.md#publier-une-version)). La GPLv2 (section 3) n'accepte pas
+    un simple renvoi vers un serveur tiers comme <https://snapshot.debian.org>, et le manifeste ne
+    liste que les paquets binaires : le noyau n'y apparaît que par `Built-Using`. Règles à tenir :
+    - jamais de publication sans les sources complètes : le job échoue avant toute écriture si une
+      seule source manque ou ne se vérifie pas ; ne jamais contourner ce contrôle ni publier une
+      image à la main ;
+    - garder les fichiers de sources d'une release aussi longtemps que ses images : ne jamais les
+      supprimer seuls ;
+    - les images ne deviennent des artefacts de CI que pour une étiquette `v*` dont la
+      construction et les tests de bout en bout ont réussi, pour un jour, le temps de passer au job
+      de publication ; les branches et les *pull requests* n'en produisent pas (vérifié par
+      `scripts/test-static.sh`) ;
+    - ne jamais republier une image ailleurs (hébergeur, autre dépôt, miroir) sans ses sources ;
+      le rappeler aux hébergeurs et aux redistributeurs.
+
+    Les archives de Hangover republiées par la CI (`wine-sources`) sont accompagnées de l'archive
+    de leurs sources ; garder les deux ensemble.
 14. **Licences des dépendances.** Vérifier à chaque version que `packaging/third-party-notices.py`
     produit les avis sans erreur (une dépendance sans licence déclarée fait échouer la construction
-    des paquets), et que Slint reste utilisé sous GPL-3.0-only (voir le README, section License).
+    des paquets), que Slint reste utilisé sous GPL-3.0-only (voir le README, section License), et
+    que les avis et licences de la bibliothèque standard de Rust (liée statiquement dans chaque
+    binaire, ajoutés par `packaging/build-deb.sh` depuis la chaîne Rust utilisée) figurent à la fin
+    de `/usr/share/osmose/licences/dependances-rust.txt.gz`.

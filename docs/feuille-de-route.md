@@ -34,12 +34,14 @@ Reste à faire pour clore le jalon :
   forfait ;
 - vérifier dans un vrai gestionnaire de fichiers (pcmanfm) qu'un lanceur `.desktop` neutralisé par
   le bac à sable ne s'exécute plus ;
-- publication des images (*Releases*) avec empreintes, manifestes et sources correspondantes, et
-  essais chez plusieurs hébergeurs ;
+- publication des images (*Releases*) : automatisée par la CI pour les étiquettes `vX.Y.Z`
+  (empreintes, manifestes, provenance et sources correspondantes dans la même release, voir
+  [CONTRIBUTING.md](../CONTRIBUTING.md#publier-une-version)) ; reste à publier la première version
+  et à faire des essais chez plusieurs hébergeurs ;
 - actions des mainteneurs (voir [conformite-ia.md](conformite-ia.md#actions-pour-les-mainteneurs)) :
   accepter les Commercial Terms d'Anthropic, choisir l'adresse du mainteneur des paquets
   (aujourd'hui factice), vérifier l'identité git du premier commit, activer le signalement privé des
-  vulnérabilités, et publier les sources correspondantes avec les images.
+  vulnérabilités.
 
 ## Jalon 2 : distribution et mises à jour
 
@@ -51,7 +53,6 @@ Reste à faire pour clore le jalon :
   SSH, le nom d'hôte, le réseau et l'agrandissement de la racine pour les sources courantes (NoCloud,
   ConfigDrive, OpenStack, EC2 et hébergeurs compatibles). But : retirer Python de l'image de base et
   gagner en RAM, en disque et en temps de démarrage.
-- Publication automatique des images par la CI, avec empreintes et manifestes.
 
 ## Jalon 3 : Osmose sur PC
 

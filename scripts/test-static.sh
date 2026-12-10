@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Vérifications rapides sans VM (quelques secondes) :
-#   - shellcheck de tous les scripts de l'image et des paquets ;
+#   - shellcheck de tous les scripts de l'image, des paquets, de la CI et de la publication ;
+#     compilation des scripts Python (dont scripts/release_sources.py) ;
 #   - syntaxe nftables (/etc/nftables.conf + ssh.nft ouvert et verrouillé) ;
 #   - encodage de la sonde RDP (scripts/rdp_probe.py) ;
 #   - apply-desktop : entrées valides et hostiles (HOME temporaire) ;
@@ -20,6 +21,17 @@
 #   - publication : adresses électroniques factices seulement, clés privées limitées aux clés de
 #     test documentées, champ Maintainer, SECURITY.md, CONTRIBUTING.md, formulaires d'issue,
 #     .gitignore (sorties générées, clés de mkosi) ;
+#   - CI (.github/workflows) : actions et installations pip depuis git épinglées par commit (lignes
+#     uses: et, avec PyYAML, chaque uses: du YAML) ; permissions minimales (écriture seulement pour
+#     wine-sources et release), aucune expression ${{ }} dans un bloc run: (sauf matrix.*) ;
+#     publication d'une version conditionnée : condition exacte (étiquette v*, sans fonction d'état),
+#     jobs requis au vert (ni continue-on-error ni condition qui saute un test sur étiquette, e2e
+#     obligatoire), HEAD = commit du run, lot de release lié à release-sources par son empreinte,
+#     étapes exactes de release (verify → attestation → publication, jeton seulement pour gh) ;
+#     artefacts limités à une liste fermée, image seulement sur étiquette v* et si tout a réussi ;
+#     auto-test sur des altérations du workflow (PyYAML requis, sinon SKIP) ;
+#   - release : auto-test des scripts de publication (scripts/release-selftest.sh : données
+#     synthétiques, faux gh, aucune écriture si les sources manquent) ;
 #   - licences : fichiers copyright des paquets, avis des bibliothèques Rust
 #     (packaging/third-party-notices.py sur des métadonnées de test) ;
 #   - paquets de dist/ à jour par rapport aux sources (champs de contrôle dont dépendances et
@@ -57,7 +69,8 @@ SH_POSIX=(
     image/mkosi.postinst.chroot image/mkosi.finalize
 )
 SH_BASH=(packaging/build-deb.sh packaging/sources-digest.sh scripts/build.sh scripts/run-qemu.sh scripts/seed-nocloud.sh
-    scripts/test-e2e.sh scripts/test-static.sh scripts/arm64-sysroot.sh)
+    scripts/test-e2e.sh scripts/test-static.sh scripts/arm64-sysroot.sh scripts/ci-debian-keyring.sh
+    scripts/release-sources.sh scripts/release-publish.sh scripts/release-selftest.sh)
 if command -v shellcheck >/dev/null; then
     if (cd "$ROOT" && shellcheck -s sh "${SH_POSIX[@]}" && shellcheck "${SH_BASH[@]}"); then
         pass "shellcheck (${#SH_POSIX[@]} scripts sh, ${#SH_BASH[@]} scripts bash)"
@@ -66,6 +79,31 @@ if command -v shellcheck >/dev/null; then
     fi
 else
     skip "shellcheck absent"
+fi
+
+# Scripts Python : syntaxe (compilés dans $TMP, jamais de __pycache__ dans le dépôt).
+PY_SCRIPTS=(scripts/release_sources.py scripts/rdp_probe.py scripts/e2e_pty.py packaging/third-party-notices.py)
+py_err=$(cd "$ROOT" && python3 -I - "$TMP/pyc" "${PY_SCRIPTS[@]}" 2>&1 <<'PYEOF'
+import os, py_compile, sys
+out = sys.argv[1]
+os.makedirs(out, exist_ok=True)
+errs = []
+for i, f in enumerate(sys.argv[2:]):
+    try:
+        py_compile.compile(f, cfile=os.path.join(out, "%d.pyc" % i), doraise=True)
+    except py_compile.PyCompileError as e:
+        line = getattr(e.exc_value, "lineno", "?")
+        errs.append("%s, ligne %s : %s" % (f, line, e.msg.strip().splitlines()[-1]))
+    except OSError as e:
+        errs.append("%s : %s" % (f, e.strerror))
+if errs:
+    sys.exit(" ; ".join(errs))
+PYEOF
+)
+if [ -z "$py_err" ]; then
+    pass "Python : compilation de ${#PY_SCRIPTS[@]} scripts (dont scripts/release_sources.py)"
+else
+    fail "Python : $(tr '\n' ' ' <<< "$py_err")"
 fi
 
 # ------------------------------------------------------------------ nftables
@@ -585,6 +623,472 @@ if [ "$PUB_GIT" = 1 ]; then
     fi
 else
     skip ".gitignore : pas de dépôt git"
+fi
+
+# ------------------------------------------------------------------ CI (.github/workflows)
+
+WF_DIR="$ROOT/.github/workflows"
+WF="$WF_DIR/build.yml"
+mapfile -t WF_FILES < <(find "$WF_DIR" -maxdepth 1 -type f \( -name '*.yml' -o -name '*.yaml' \) | LC_ALL=C sort)
+
+# Contrôles du workflow lus avec PyYAML (qui lit la clé « on » comme True ; elle ne sert pas ici) :
+# pins, permissions, publication (avec un auto-test : chaque altération connue du workflow qui
+# affaiblirait la publication doit être refusée). Code 77 : PyYAML absent.
+cat > "$TMP/ci_check.py" <<'PYEOF'
+import re, sys
+try:
+    import yaml
+except ImportError:
+    sys.exit(77)
+
+TAG_IF = "github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')"
+PUBLISH_IF = "steps.state.outputs.state != 'published'"
+META_IF = "!cancelled() && steps.build.outcome == 'success'"
+# Garde-fou des jobs qui construisent ou publient sur étiquette (code du workflow, fixé au
+# démarrage du run) : la copie de travail est le commit du run.
+HEAD_GUARD = """if [ "$(git rev-parse HEAD)" != "$GITHUB_SHA" ]; then
+echo "::error::Copie de travail différente du commit du run (étiquette déplacée ?)."
+exit 1
+fi"""
+SUMS_OUT = """sums=$(sha256sum < "$RELEASE_DIR/SHA256SUMS")
+echo "sums=${sums%% *}" >> "$GITHUB_OUTPUT\""""
+SUMS_CHECK = """got=$(sha256sum < "$RELEASE_DIR/SHA256SUMS")
+if ! [[ $SUMS =~ ^[0-9a-f]{64}$ ]] || [ "${got%% *}" != "$SUMS" ]; then
+echo "::error::release-bundle différent des fichiers vérifiés par release-sources."
+exit 1
+fi"""
+RUN_CHECK = 'scripts/release-sources.sh check "$RELEASE_DIR" "$TAG"'
+RUN_FETCH = 'scripts/release-sources.sh fetch --git "$RELEASE_DIR" "$TAG"'
+RUN_VERIFY = 'scripts/release-sources.sh verify "$RELEASE_DIR" "$TAG"'
+RUN_STATE = 'scripts/release-publish.sh state "$RELEASE_DIR" "$TAG"'
+RUN_PUBLISH = 'scripts/release-publish.sh publish "$RELEASE_DIR" "$TAG"'
+RUN_E2E = "sudo scripts/test-e2e.sh ${{ matrix.arch }} --quick"
+# Étapes qui appellent gh, seules à recevoir le jeton (GH_TOKEN).
+TOKEN_RUNS = (RUN_FETCH, RUN_STATE, RUN_PUBLISH)
+REQUIRED = ("rust", "static", "image")
+RELEASE = ("release-sources", "release")
+# Seuls artefacts permis (job, nom) → chemins exacts. L'image (.qcow2) n'est que dans osmose-vps-*.
+ARCH = "${{ matrix.arch }}"
+ARTIFACTS = {
+    ("image", "osmose-meta-" + ARCH): ["dist/osmose-vps-%s.manifest.json" % ARCH, "dist/osmose-vps-%s.sources.tsv" % ARCH],
+    ("image", "e2e-" + ARCH): ["tests/out/", "!tests/out/vm-*", "!tests/out/vm-*/**"],
+    ("image", "osmose-vps-" + ARCH): ["dist/osmose-vps-%s%s" % (ARCH, s) for s in
+                                      (".qcow2", ".qcow2.sha256", ".manifest.json", ".sources.tsv")],
+    ("release-sources", "release-bundle"): ["release/"],
+    ("wine-sources", "wine-sources-arm64"): ["${{ runner.temp }}/hangover/out/"],
+}
+VPS = ("image", "osmose-vps-" + ARCH)
+USES_RE = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@[0-9a-f]{40}")
+
+
+def norm(expr):
+    """Condition sans ${{ }} ni espaces superflus."""
+    s = "" if expr is None else str(expr).strip()
+    m = re.fullmatch(r"\$\{\{(.*)\}\}", s, re.S)
+    return " ".join((m.group(1) if m else s).split())
+
+
+def norm_run(st):
+    return "\n".join(line.strip() for line in str(st.get("run") or "").strip().splitlines())
+
+
+def step_name(st, i):
+    return st.get("name") or st.get("uses") or "n° %d" % (i + 1)
+
+
+def uses(st, prefix):
+    return str(st.get("uses") or "").startswith(prefix)
+
+
+def with_(st, key):
+    return str((st.get("with") or {}).get(key, ""))
+
+
+def jobs_of(wf):
+    jobs = wf.get("jobs") if isinstance(wf, dict) else None
+    return jobs if isinstance(jobs, dict) else {}
+
+
+def steps_of(jobs, name):
+    return (jobs.get(name) or {}).get("steps") or []
+
+
+def check_permissions(text, wf):
+    errs, jobs = [], jobs_of(wf)
+    if wf.get("permissions") != {"contents": "read"}:
+        errs.append("permissions du workflow %r au lieu de {contents: read}" % (wf.get("permissions"),))
+    want = {
+        "wine-sources": {"contents": "write"},
+        "release-sources": {"contents": "read"},
+        "release": {"contents": "write", "id-token": "write", "attestations": "write"},
+    }
+    for name in sorted(set(want) | set(jobs)):
+        if name not in jobs:
+            errs.append("job %s absent" % name)
+            continue
+        got = (jobs[name] or {}).get("permissions")
+        if got != want.get(name):
+            errs.append("%s : permissions %r au lieu de %r" % (name, got, want.get(name)))
+    if re.search(r"^[^#]*write-all", text, re.M):
+        errs.append("write-all")
+    # Une expression ${{ }} dans un script est développée avant bash : une valeur choisie par
+    # un tiers (étiquette, titre, entrée) deviendrait du code. Elle passe par env:.
+    for name, job in jobs.items():
+        for i, st in enumerate((job or {}).get("steps") or []):
+            if re.search(r"\$\{\{(?!\s*matrix\.)", str(st.get("run") or "")):
+                errs.append("%s, étape « %s » : ${{ }} dans run: (passer par env:)" % (name, step_name(st, i)))
+    return errs
+
+
+def check_pins(text, wf):
+    """Chaque uses: (job ou étape, lu dans le YAML) épinglé par commit, et écrit sur une ligne
+    « uses: » (contrôlée par ailleurs avec son commentaire de version) : rien en style flux."""
+    errs, found = [], []
+    for name, job in jobs_of(wf).items():
+        job = job or {}
+        if "uses" in job:
+            found.append(job["uses"])
+        found += [st["uses"] for st in job.get("steps") or [] if isinstance(st, dict) and "uses" in st]
+    lines = [line for line in text.splitlines() if re.match(r"\s*(-\s+)?uses:", line)]
+    if len(found) != len(lines):
+        errs.append("%d uses: dans le YAML pour %d lignes « uses: » (écriture en flux ?)" % (len(found), len(lines)))
+    errs += ["uses: non épinglé par commit : %s" % u for u in found if not USES_RE.fullmatch(str(u))]
+    return errs
+
+
+def check_publication(text, wf):
+    jobs, errs = jobs_of(wf), []
+    for name in REQUIRED + RELEASE:
+        if not isinstance(jobs.get(name), dict):
+            return ["job %s absent" % name]
+
+    def err(job, i, st, msg):
+        errs.append("%s, étape « %s » : %s" % (job, step_name(st, i), msg))
+
+    # Jobs requis et de publication : aucun échec toléré.
+    for name in REQUIRED + RELEASE:
+        if "continue-on-error" in jobs[name]:
+            errs.append("%s : continue-on-error interdit" % name)
+        for i, st in enumerate(steps_of(jobs, name)):
+            if "continue-on-error" in st:
+                err(name, i, st, "continue-on-error interdit")
+    # Jobs requis : une condition d'étape ne peut sauter une étape sur étiquette que pour le cache
+    # Rust ; toute autre condition est dans cette liste fermée.
+    for name in REQUIRED:
+        for i, st in enumerate(steps_of(jobs, name)):
+            c = norm(st.get("if"))
+            ok = (c in ("", "!cancelled()", TAG_IF)
+                  or (c == "github.ref_type != 'tag'" and uses(st, "Swatinem/rust-cache@"))
+                  or (name == "image" and c == META_IF and with_(st, "name") == "osmose-meta-" + ARCH))
+            if not ok:
+                err(name, i, st, "condition « %s » non prévue" % c)
+    # Image : construction puis tests de bout en bout, sans condition.
+    st = steps_of(jobs, "image")
+    build = [i for i, s in enumerate(st) if s.get("id") == "build" and "scripts/build.sh" in norm_run(s)]
+    e2e = [i for i, s in enumerate(st) if norm_run(s) == RUN_E2E]
+    if len(build) != 1 or len(e2e) != 1 or e2e[0] < build[0] or any("if" in st[i] for i in build + e2e):
+        errs.append("image : construction (id build) puis tests de bout en bout (%s), sans condition, attendus" % RUN_E2E)
+    # Commit du run vérifié juste après la copie de travail (sur étiquette pour image).
+    for name, cond in (("image", TAG_IF), ("release-sources", ""), ("release", "")):
+        st = steps_of(jobs, name)
+        if len(st) < 2 or not uses(st[0], "actions/checkout@") or norm_run(st[1]) != HEAD_GUARD \
+                or norm(st[1].get("if")) != cond:
+            errs.append("%s : la 2e étape doit vérifier que HEAD = $GITHUB_SHA%s" % (name, " (if étiquette)" if cond else ""))
+    # Publication : condition exacte (ni fonction d'état ni ||), jobs requis.
+    for name in RELEASE:
+        if norm(jobs[name].get("if")) != TAG_IF:
+            errs.append("%s : if « %s » au lieu de « %s »" % (name, norm(jobs[name].get("if")), TAG_IF))
+
+    def needs(name):
+        n = jobs[name].get("needs") or []
+        return {n} if isinstance(n, str) else set(n)
+
+    if not set(REQUIRED) <= needs("release-sources"):
+        errs.append("release-sources : needs %s (rust, static et image requis)" % sorted(needs("release-sources")))
+    if "release-sources" not in needs("release"):
+        errs.append("release : needs %s (release-sources requis)" % sorted(needs("release")))
+    # Jobs de publication : actions permises, conditions d'étape, jeton seulement pour gh.
+    allowed = {"release-sources": ("actions/checkout@", "actions/download-artifact@", "actions/upload-artifact@"),
+               "release": ("actions/checkout@", "actions/download-artifact@", "actions/attest@")}
+    for name in RELEASE:
+        job = jobs[name]
+        for k, v in (job.get("env") or {}).items():
+            if k in ("GH_TOKEN", "GITHUB_TOKEN") or "github.token" in str(v) or "secrets." in str(v):
+                errs.append("%s : jeton dans l'env du job" % name)
+        for i, st in enumerate(steps_of(jobs, name)):
+            if st.get("uses") and not uses(st, allowed[name]):
+                err(name, i, st, "action non permise dans ce job")
+            if "if" in st and not (name == "release" and norm(st["if"]) == PUBLISH_IF
+                                   and (uses(st, "actions/attest@") or norm_run(st) == RUN_PUBLISH)):
+                err(name, i, st, "condition « %s » non prévue" % norm(st["if"]))
+            for k, v in (st.get("env") or {}).items():
+                token = k in ("GH_TOKEN", "GITHUB_TOKEN") or "github.token" in str(v) or "secrets." in str(v)
+                if token and not (k == "GH_TOKEN" and norm_run(st) in TOKEN_RUNS):
+                    err(name, i, st, "jeton %s hors des étapes qui appellent gh" % k)
+            for k, v in (st.get("with") or {}).items():
+                if "token" in str(k) or "github.token" in str(v) or "secrets." in str(v):
+                    err(name, i, st, "jeton passé à une action (%s)" % k)
+
+    def find(name, label, pred):
+        idx = [i for i, s in enumerate(steps_of(jobs, name)) if pred(s)]
+        if len(idx) != 1:
+            errs.append("%s : %d étape(s) « %s » (1 attendue)" % (name, len(idx), label))
+            return None
+        return idx[0]
+
+    # release-sources : check → fetch --git → verify → empreinte → artefact, ces trois derniers
+    # à la suite ; l'empreinte est la sortie du job.
+    rs = [find("release-sources", label, pred) for label, pred in (
+        ("check", lambda s: norm_run(s) == RUN_CHECK),
+        ("fetch --git", lambda s: norm_run(s) == RUN_FETCH),
+        ("verify", lambda s: norm_run(s) == RUN_VERIFY),
+        ("empreinte (id sums)", lambda s: s.get("id") == "sums" and norm_run(s) == SUMS_OUT),
+        ("artefact release-bundle", lambda s: uses(s, "actions/upload-artifact@") and with_(s, "name") == "release-bundle"),
+    )]
+    if None not in rs and (rs != sorted(rs) or rs[2:] != [rs[2], rs[2] + 1, rs[2] + 2]):
+        errs.append("release-sources : ordre check → fetch → verify, empreinte, artefact (ces trois à la suite) non respecté")
+    if jobs["release-sources"].get("outputs") != {"sums": "${{ steps.sums.outputs.sums }}"}:
+        errs.append("release-sources : outputs {sums: ${{ steps.sums.outputs.sums }}} attendu")
+    # release : exactement ces étapes, dans cet ordre (seul job qui écrit).
+    expected = [
+        ("checkout", lambda s: uses(s, "actions/checkout@") and s.get("with") == {"persist-credentials": False}),
+        ("HEAD = GITHUB_SHA", lambda s: norm_run(s) == HEAD_GUARD),
+        ("téléchargement de release-bundle", lambda s: uses(s, "actions/download-artifact@")
+         and s.get("with") == {"name": "release-bundle", "path": "release"}),
+        ("empreinte = sortie de release-sources", lambda s: norm_run(s) == SUMS_CHECK
+         and s.get("env") == {"SUMS": "${{ needs.release-sources.outputs.sums }}"}),
+        ("verify", lambda s: norm_run(s) == RUN_VERIFY and "env" not in s),
+        ("state", lambda s: norm_run(s) == RUN_STATE and s.get("id") == "state"),
+        ("attestation", lambda s: uses(s, "actions/attest@") and s.get("with") == {"subject-checksums": "release/SHA256SUMS"}
+         and norm(s.get("if")) == PUBLISH_IF),
+        ("publish", lambda s: norm_run(s) == RUN_PUBLISH and norm(s.get("if")) == PUBLISH_IF),
+    ]
+    st = steps_of(jobs, "release")
+    bad = [label for i, (label, pred) in enumerate(expected) if i >= len(st) or not pred(st[i])]
+    if bad or len(st) != len(expected):
+        errs.append("release : étapes attendues, dans cet ordre et sans autre : %s (écart : %s)"
+                    % (" → ".join(label for label, _ in expected), ", ".join(bad) or "étape en trop"))
+    # Artefacts : seuls ceux de ARTIFACTS, avec leurs chemins exacts ; l'image seulement dans
+    # osmose-vps-*, sur étiquette, en dernière étape (toutes les précédentes réussies), un jour.
+    seen = []
+    for name, job in jobs.items():
+        for i, st in enumerate((job or {}).get("steps") or []):
+            if "upload-artifact" not in str(st.get("uses") or ""):
+                continue
+            key = (name, with_(st, "name"))
+            paths = [p.strip() for p in with_(st, "path").splitlines() if p.strip()]
+            if key not in ARTIFACTS or paths != ARTIFACTS[key]:
+                err(name, i, st, "artefact non prévu ou chemins différents (%s)" % ", ".join(paths))
+            seen.append(key)
+            if key == VPS:
+                last = i == len(job["steps"]) - 1
+                if norm(st.get("if")) != TAG_IF or not last or (st.get("with") or {}).get("retention-days") != 1:
+                    err(name, i, st, "artefact de l'image : if « %s », dernière étape, retention-days 1 attendus" % TAG_IF)
+            if key == ("release-sources", "release-bundle") and (st.get("with") or {}).get("retention-days") != 1:
+                err(name, i, st, "retention-days 1 attendu")
+    for key in ARTIFACTS:
+        if seen.count(key) != 1:
+            errs.append("artefact %s du job %s : %d fois (1 attendue)" % (key[1], key[0], seen.count(key)))
+    return errs
+
+
+CHECKS = {"permissions": check_permissions, "publication": check_publication, "pins": check_pins}
+
+# Altérations du workflow que les contrôles doivent refuser (auto-test) : (libellé, avant, après).
+GUARD_RUN = ('''        run: |
+          if [ "$(git rev-parse HEAD)" != "$GITHUB_SHA" ]; then
+            echo "::error::Copie de travail différente du commit du run (étiquette déplacée ?)."
+            exit 1
+          fi
+
+      - name: Fichiers vérifiés par release-sources''')
+MUTATIONS = [
+    ("release aussi sur workflow_dispatch",
+     "    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')\n    runs-on: ubuntu-24.04\n    timeout-minutes: 60",
+     "    if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || github.event_name == 'workflow_dispatch'\n"
+     "    runs-on: ubuntu-24.04\n    timeout-minutes: 60"),
+    ("release-sources malgré une image en échec",
+     "    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')\n    runs-on: ubuntu-24.04\n    timeout-minutes: 120",
+     "    if: (success() || needs.image.result == 'failure') && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')\n"
+     "    runs-on: ubuntu-24.04\n    timeout-minutes: 120"),
+    ("artefact image sur tout push",
+     "        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')\n        uses: actions/upload-artifact@",
+     "        if: (github.event_name == 'push' || startsWith(github.ref, 'refs/tags/v'))\n        uses: actions/upload-artifact@"),
+    ("artefact image : || true",
+     "        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')\n        uses: actions/upload-artifact@",
+     "        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') || true\n        uses: actions/upload-artifact@"),
+    ("artefact image malgré des tests en échec",
+     "        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')\n        uses: actions/upload-artifact@",
+     "        if: ${{ !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}\n"
+     "        uses: actions/upload-artifact@"),
+    ("image dans l'artefact e2e", "            tests/out/\n", "            tests/out/\n            dist/osmose-vps-*\n"),
+    ("dist/ dans l'artefact osmose-meta",
+     "            dist/osmose-vps-${{ matrix.arch }}.sources.tsv\n          if-no-files-found: error\n          retention-days: 14",
+     "            dist/osmose-vps-${{ matrix.arch }}.sources.tsv\n            ./dist/\n          if-no-files-found: error\n"
+     "          retention-days: 14"),
+    ("artefact d'image dans un autre job",
+     "        run: sudo scripts/test-static.sh\n",
+     "        run: sudo scripts/test-static.sh\n\n"
+     "      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2\n"
+     "        with:\n          name: x\n          path: dist/osmose-vps-amd64.qcow2\n"),
+    ("continue-on-error sur les tests de bout en bout",
+     "      - name: Tests de bout en bout (rapides)\n",
+     "      - name: Tests de bout en bout (rapides)\n        continue-on-error: true\n"),
+    ("continue-on-error sur le job image",
+     "    runs-on: ${{ matrix.runner }}\n", "    runs-on: ${{ matrix.runner }}\n    continue-on-error: true\n"),
+    ("tests de bout en bout sautés sur étiquette",
+     "      - name: Tests de bout en bout (rapides)\n",
+     "      - name: Tests de bout en bout (rapides)\n        if: github.ref_type != 'tag'\n"),
+    ("tests Rust sautés sur étiquette",
+     "      - name: Tests\n        if: ${{ !cancelled() }}",
+     "      - name: Tests\n        if: ${{ !cancelled() && github.ref_type != 'tag' }}"),
+    ("revérification désactivée dans release",
+     "      - name: Revérifier les fichiers à publier (hors ligne)\n",
+     "      - name: Revérifier les fichiers à publier (hors ligne)\n        if: false\n"),
+    ("revérification sans effet (|| true)",
+     'run: scripts/release-sources.sh verify "$RELEASE_DIR" "$TAG"\n\n      - name: État',
+     'run: scripts/release-sources.sh verify "$RELEASE_DIR" "$TAG" || true\n\n      - name: État'),
+    ("fetch sans --git", 'fetch --git "$RELEASE_DIR"', 'fetch "$RELEASE_DIR"'),
+    ("jeton sur l'étape verify de release",
+     "      - name: Revérifier les fichiers à publier (hors ligne)\n",
+     "      - name: Revérifier les fichiers à publier (hors ligne)\n        env:\n          GH_TOKEN: ${{ github.token }}\n"),
+    ("attestation d'un autre fichier",
+     "          subject-checksums: release/SHA256SUMS\n",
+     "          subject-checksums: release/SHA256SUMS\n          subject-path: dist/x\n"),
+    ("uses: en style flux",
+     "      - name: scripts/test-static.sh\n",
+     "      - {uses: actions/cache@v4, with: {path: x, key: y}}\n\n      - name: scripts/test-static.sh\n"),
+    ("commit du run non vérifié dans release", GUARD_RUN, "      - name: Fichiers vérifiés par release-sources"),
+    ("lot de release non lié à release-sources",
+     "      sums: ${{ steps.sums.outputs.sums }}", "      other: ${{ steps.sums.outputs.sums }}"),
+    ("action tierce dans release",
+     "      - name: Publier\n",
+     "      - uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea # v7.0.1\n"
+     "        with:\n          script: console.log(1)\n\n      - name: Publier\n"),
+    ("écriture pour release-sources",
+     "    permissions:\n      contents: read\n    # Empreinte",
+     "    permissions:\n      contents: write\n    # Empreinte"),
+    ("${{ }} dans un script",
+     'run: scripts/release-sources.sh check "$RELEASE_DIR" "$TAG"',
+     'run: scripts/release-sources.sh check "$RELEASE_DIR" "${{ github.ref_name }}"'),
+]
+
+
+def all_errors(text):
+    wf = yaml.safe_load(text)
+    if not isinstance(wf, dict):
+        return ["workflow illisible"]
+    return [e for check in CHECKS.values() for e in check(text, wf)]
+
+
+def mutation_selftest(text):
+    errs = []
+    for label, old, new in MUTATIONS:
+        if text.count(old) < 1:
+            errs.append("altération « %s » inapplicable (workflow modifié : mettre à jour test-static.sh)" % label)
+            continue
+        try:
+            accepted = not all_errors(text.replace(old, new, 1))
+        except yaml.YAMLError:
+            errs.append("altération « %s » : YAML invalide" % label)
+            continue
+        if accepted:
+            errs.append("altération « %s » acceptée" % label)
+    return errs
+
+
+def main(argv):
+    check, paths = argv[1], argv[2:]
+    if check not in CHECKS or not paths:
+        sys.exit("contrôle inconnu : " + check)
+    errs = []
+    for path in paths:
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+        wf = yaml.safe_load(text)
+        errs += CHECKS[check](text, wf if isinstance(wf, dict) else {})
+        # Auto-test : chaque altération connue du workflow est refusée.
+        if check == "publication" and not errs:
+            errs += mutation_selftest(text)
+            if not errs:
+                print(len(MUTATIONS))
+    if errs:
+        sys.exit(" ; ".join(errs))
+
+
+main(sys.argv)
+PYEOF
+
+# Actions tierces épinglées par empreinte de commit, étiquette en commentaire (« @<40 hex> # v1 »),
+# et installations pip depuis git (mkosi) épinglées par commit : une étiquette ou une branche peut
+# être déplacée. Avec PyYAML, chaque uses: lu dans le YAML (jobs et étapes) est aussi contrôlé :
+# aucun n'échappe à la vérification ligne à ligne (écriture en flux « - {uses: …} »).
+re_uses='^[[:space:]]*(-[[:space:]]+)?uses:'
+re_pinned='^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]+[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@[0-9a-f]{40} # [^[:space:]]'
+re_git="git\\+[a-z]+://[^[:space:]\"']+"
+if [ "${#WF_FILES[@]}" -eq 0 ]; then
+    fail "CI : aucun workflow dans .github/workflows"
+else
+    n_uses=$(grep -hE "$re_uses" "${WF_FILES[@]}" | grep -c "")
+    uses_bad=$(grep -hE "$re_uses" "${WF_FILES[@]}" | grep -vE "$re_pinned")
+    n_git=$(grep -hoE "$re_git" "${WF_FILES[@]}" | wc -l)
+    git_bad=$(grep -hoE "$re_git" "${WF_FILES[@]}" | grep -vE '@[0-9a-f]{40}(#[^[:space:]]*)?$')
+    yaml_bad=$(python3 -I "$TMP/ci_check.py" pins "${WF_FILES[@]}" 2>&1)
+    yaml_rc=$?
+    yaml_note=""
+    if [ "$yaml_rc" = 77 ]; then
+        yaml_bad=""
+        yaml_note=" ; PyYAML absent : lecture ligne à ligne seulement"
+    elif [ "$yaml_rc" = 0 ]; then
+        yaml_bad=""
+    fi
+    if [ "$n_uses" -gt 0 ] && [ -z "$uses_bad" ] && [ -z "$git_bad" ] && [ -z "$yaml_bad" ]; then
+        pass "CI : actions épinglées ($n_uses uses: par empreinte de commit, $n_git installation(s) git+ par commit$yaml_note)"
+    else
+        fail "CI : actions ou installations git+ non épinglées par commit : $(printf '%s\n%s\n%s' "$uses_bad" "$git_bad" "$yaml_bad" | sed 's/^[[:space:]]*//' | tr '\n' ' ')"
+    fi
+fi
+
+ci_check() { # ci_check <permissions|publication> <libellé du PASS, @N@ = sortie du contrôle>
+    local out rc
+    out=$(python3 -I "$TMP/ci_check.py" "$1" "$WF" 2>&1)
+    rc=$?
+    if [ "$rc" = 77 ]; then
+        skip "CI : $1 (PyYAML absent)"
+    elif [ "$rc" = 0 ]; then
+        pass "${2//@N@/$out}"
+    else
+        fail "CI : $1 : $(tr '\n' ' ' <<< "$out")"
+    fi
+}
+ci_check permissions "CI : permissions minimales (contents: read ; écriture : wine-sources et release seulement ; aucune expression \${{ }} dans run: hors matrix.*)"
+ci_check publication "CI : publication conditionnée (étiquette v*, jobs requis au vert sans échec toléré, HEAD = commit du run, lot lié à release-sources, verify → attestation → publication en dernier ; image en artefact sur étiquette seulement, si tout a réussi ; @N@ altérations du workflow refusées)"
+
+# ------------------------------------------------------------------ release : auto-test
+
+# Scripts de publication (scripts/release-sources.sh, release-publish.sh) sur des données
+# synthétiques, avec un faux gh qui journalise ses appels : sans réseau, sans GitHub.
+RST="$ROOT/scripts/release-selftest.sh"
+if [ ! -f "$RST" ]; then
+    fail "release : auto-test absent (scripts/release-selftest.sh)"
+else
+    rst_out=$(TMPDIR="$TMP" timeout 600 bash "$RST" 2>&1 </dev/null)
+    rst_rc=$?
+    rst_pass=$(grep -c '^PASS ' <<< "$rst_out")
+    rst_skip=$(grep -c '^SKIP ' <<< "$rst_out")
+    rst_fail=$(grep -c '^FAIL ' <<< "$rst_out")
+    if [ "$rst_rc" = 0 ] && [ "$rst_fail" = 0 ] && [ "$rst_pass" -gt 0 ]; then
+        pass "release : auto-test des scripts de publication ($rst_pass PASS, $rst_skip SKIP)"
+    else
+        fail "release : auto-test (code $rst_rc, $rst_pass PASS, $rst_fail FAIL)"
+        # Ses échecs (les 20 premiers, tronqués), sinon la fin de sa sortie ; indentés pour ne
+        # pas compter comme des vérifications de ce script.
+        if [ "$rst_fail" -gt 0 ]; then
+            grep '^FAIL ' <<< "$rst_out" | head -n 20
+        else
+            tail -n 5 <<< "$rst_out"
+        fi | cut -c1-300 | sed 's/^/      /'
+    fi
 fi
 
 # ------------------------------------------------------------------ licences

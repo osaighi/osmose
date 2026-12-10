@@ -7,7 +7,9 @@ remotely through an encrypted tunnel. It works on both amd64 and arm64. An AI as
 without your consent.
 
 > **Status: milestone 1 in progress**, amd64 / arm64 VPS image. This is not a stable release yet.
-> See [Project status](#project-status).
+> Images are published in [Releases](https://github.com/osaighi/osmose/releases) for `vX.Y.Z`
+> version tags, as pre-releases while the version is 0.x; none has been published yet. See
+> [Project status](#project-status).
 
 ## Why "Osmose"?
 
@@ -90,7 +92,8 @@ membrane:
 | AI account linking | ⚠️ implemented and tested against simulated servers and tools; not yet with real accounts |
 | Real end-to-end WireGuard tunnel (client → RDP) | ⚠️ not tested automatically: the test host has no WireGuard module |
 | Real arm64 machine (Ampere, Graviton…) | ⚠️ not tested: arm64 has only run in QEMU, under emulation |
-| Published images, Osmose apt repository and Osmose package updates, Secure Boot | ⏳ upcoming ([roadmap](docs/feuille-de-route.md)) |
+| Published images (*Releases*: checksums, manifests, provenance, corresponding sources) | ⚠️ automated by CI for `vX.Y.Z` tags; no version published yet |
+| Osmose apt repository and Osmose package updates, Secure Boot | ⏳ upcoming ([roadmap](docs/feuille-de-route.md)) |
 
 "Verified" means: `scripts/test-e2e.sh` passes in QEMU **without hardware acceleration** (1 GiB VM,
 2 vCPUs). Last verification, on images built with `OSMOSE_STRICT=1` and fresh VMs:
@@ -102,7 +105,7 @@ membrane:
   including the Hangover installation and the four Windows test programs: hello32, hello64 and the
   two probes probe32/probe64 (30 isolation checks each).
 
-Without a VM: `cargo test --workspace` (437 tests) and `sudo scripts/test-static.sh` (32 checks)
+Without a VM: `cargo test --workspace` (437 tests) and `sudo scripts/test-static.sh` (37 checks)
 pass.
 
 ## Architecture
@@ -159,13 +162,27 @@ both BIOS and UEFI work.
 ### 1. Get the image
 
 - **Download** `osmose-vps-<arch>.qcow2` and its `.sha256` file from the repository's
-  [*Releases*](https://github.com/osaighi/osmose/releases), where CI will publish them, together
-  with their corresponding sources, for each version tag. No version has been published yet: in the
-  meantime, build the image (see below). CI does not offer the images as *Actions* artifacts: they
-  contain GPL-licensed packages and are only distributed with their sources.
-  Verify the checksum:
+  [*Releases*](https://github.com/osaighi/osmose/releases). CI publishes them for each version tag
+  `vX.Y.Z`, only after the build and the end-to-end tests pass on both architectures, together with
+  their corresponding sources (see [License](#license)). `0.x` versions and release candidates
+  (`vX.Y.Z-rc.N`) are *pre-releases*: GitHub's "latest release" skips them, so always name the
+  version. **No version has been published yet**: in the meantime, build the image (see below). CI
+  offers the images as *Actions* artifacts only on version-tag runs whose build and tests passed,
+  for one day, to hand them to the publishing job: they contain GPL-licensed packages and are only
+  published with their sources.
+
+  From the release page in a browser, or with the [GitHub CLI](https://cli.github.com) (replace
+  `vX.Y.Z` with the version), then verify the checksum:
   ```sh
+  gh release download vX.Y.Z --repo osaighi/osmose -p 'osmose-vps-amd64.qcow2*'
   sha256sum -c osmose-vps-amd64.qcow2.sha256
+  ```
+  Optionally, verify the image's provenance (built by this repository's workflow, at this tag,
+  from the commit given in the release notes):
+  ```sh
+  gh attestation verify osmose-vps-amd64.qcow2 --repo osaighi/osmose \
+      --cert-identity https://github.com/osaighi/osmose/.github/workflows/build.yml@refs/tags/vX.Y.Z \
+      --source-digest <commit> --deny-self-hosted-runners
   ```
 - **or build** the image yourself (see [Building from source](#building-from-source)).
 
@@ -328,7 +345,7 @@ ssh -i tests/out/vm-amd64/id_ed25519 -p 2222 osmose@127.0.0.1
 
 # Tests
 cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
-sudo scripts/test-static.sh        # scripts, nftables, sudo, osmose-passwd, packages, publishing (no VM)
+sudo scripts/test-static.sh        # scripts, nftables, sudo, osmose-passwd, packages, CI, publishing (no VM)
 sudo scripts/test-e2e.sh amd64 --quick   # VM: base and remote sections (boot, security, budgets, RDP)
 sudo scripts/test-e2e.sh amd64           # all sections: base, remote, desktop, wine, ai
 sudo scripts/test-e2e.sh amd64 --sections base,wine   # only some sections
@@ -437,15 +454,31 @@ binary is distributed under GPL-3.0 (version 3 only), which is compatible with t
 license. On an Osmose system, the license notices are in `/usr/share/doc/osmose/copyright`,
 `/usr/share/doc/osmose-base/copyright` and `/usr/share/osmose/licences/dependances-rust.txt.gz`
 (list of the Rust libraries and their license texts, produced at build time by
-`packaging/third-party-notices.py`).
+`packaging/third-party-notices.py`, followed by the notices and license texts of the Rust standard
+library).
 
 The Debian packages included in the image keep their respective licenses. Wine and Hangover are
 installed on demand, under their own licenses. Claude Code and the `ant` tool are **not**
 distributed by Osmose: they are downloaded from Anthropic, at your request, under Anthropic's terms.
-The images (qcow2, raw) contain Debian packages, some of them under the GPL: under those licenses,
-anyone who redistributes an image must also provide access to the corresponding sources. The
-package manifest (`osmose-vps-<arch>.manifest.json`) accompanies each image; the corresponding
-sources can be found on <https://snapshot.debian.org> from the names and versions it lists (see the
-maintainer actions in [docs/conformite-ia.md](docs/conformite-ia.md#actions-pour-les-mainteneurs)).
+The images (qcow2, raw) contain Debian packages, many of them under the GPL (the Linux kernel, under
+GPLv2, among them). Each Osmose release therefore publishes, in the same release as the images:
+
+- the **Debian source packages** at the exact versions installed in the images: the source of every
+  installed Debian package, plus the sources named in its `Built-Using` field (such as the
+  kernel's, `linux`, which only appears there), in `osmose-<tag>-debian-sources-<N>.tar`, indexed by
+  `osmose-<tag>-debian-sources.tsv`. For each image, `osmose-vps-<arch>.sources.tsv` maps every
+  installed package to its source package;
+- the **Osmose source** at the tag, with the Rust crates it uses (vendored), in
+  `osmose-<tag>-sources.tar.xz`;
+- `SOURCES.md`, which describes these files and how to unpack them and build Osmose offline, and
+  `SHA256SUMS`.
+
+Why in the same release: section 3 of the GPLv2 has no option for pointing to a third-party server
+(such as snapshot.debian.org), and the package manifest (`osmose-vps-<arch>.manifest.json`) only
+lists binary packages, so it cannot lead to sources such as the kernel's, which come in through
+`Built-Using`. The release job publishes nothing if a single source is missing or fails
+verification. **If you redistribute an image, keep these sources with it** (see the maintainer
+actions in [docs/conformite-ia.md](docs/conformite-ia.md#actions-pour-les-mainteneurs)).
+
 Osmose is neither affiliated with nor endorsed by OpenAI or Anthropic. ChatGPT, Claude and Claude
 Code are trademarks of their respective owners.

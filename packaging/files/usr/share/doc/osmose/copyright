@@ -2,6 +2,29 @@ Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: Osmose
 Upstream-Contact: https://github.com/osaighi/osmose/issues
 Source: https://github.com/osaighi/osmose
+Comment: Les binaires (usr/bin/*, usr/libexec/osmose/*) incluent, liées
+ statiquement, la bibliothèque standard de Rust (MIT OR Apache-2.0) et des
+ bibliothèques Rust tierces sous leurs propres licences (MIT, Apache-2.0,
+ Unicode-3.0, Zlib, ISC, BSD, BSL-1.0, CC0-1.0, Unlicense…). La liste
+ complète, avec la licence déclarée par chaque bibliothèque et le texte de ses
+ fichiers de licence et d'avis, suivie de l'avis et des licences de la
+ bibliothèque standard, est dans
+ /usr/share/osmose/licences/dependances-rust.txt.gz (produit à la
+ construction du paquet depuis Cargo.lock et la chaîne Rust utilisée).
+ .
+ Code source correspondant d'une version publiée : l'archive
+ osmose-<étiquette>-sources.tar.xz de la version (release) de même étiquette,
+ sur https://github.com/osaighi/osmose/releases (étiquette vX.Y.Z pour le
+ paquet en version X.Y.Z, vX.Y.Z-rc.N pour X.Y.Z~rc.N). Elle contient le
+ dépôt à cette étiquette et les bibliothèques Rust de Cargo.lock (cargo
+ vendor, configuration cargo-vendor.toml) ; les instructions de construction
+ hors ligne sont dans le fichier SOURCES.md de la même release. Le champ
+ Osmose-Sources du paquet (dpkg-query -W -f '${Osmose-Sources}\n' osmose)
+ est l'empreinte des sources Rust compilées : packaging/sources-digest.sh,
+ lancé dans l'arborescence extraite de cette archive, donne la même. La
+ même version publie aussi les sources des paquets Debian de l'image.
+ Paquet construit hors publication : le dépôt Source ci-dessus au commit de
+ construction, et les bibliothèques aux versions de Cargo.lock (crates.io).
 
 Files: *
 Copyright: Osmose contributors
@@ -16,16 +39,6 @@ Comment: osmose-shell inclut la bibliothèque graphique Slint, utilisée ici sou
  LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0). Le code
  d'Osmose reste sous GPL-3.0-or-later ; ce binaire, qui combine les deux, est
  distribué selon les termes de la GPL version 3.
-
-Comment: Les binaires (usr/bin/*, usr/libexec/osmose/*) incluent, liées
- statiquement, des bibliothèques Rust tierces sous leurs propres licences
- (MIT, Apache-2.0, Unicode-3.0, Zlib, ISC, BSD, BSL-1.0, CC0-1.0, Unlicense…).
- La liste complète, avec
- la licence déclarée par chaque bibliothèque et le texte de ses fichiers de
- licence et d'avis, est dans /usr/share/osmose/licences/dependances-rust.txt.gz
- (produit à la construction du paquet depuis Cargo.lock). Le code source
- correspondant est celui du dépôt Source ci-dessus, à la version du paquet,
- et celui des bibliothèques aux versions de Cargo.lock (crates.io).
 
 License: GPL-3.0-or-later
  This program is free software: you can redistribute it and/or modify it under

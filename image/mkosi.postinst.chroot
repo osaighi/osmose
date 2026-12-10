@@ -78,3 +78,26 @@ for moddir in /usr/lib/modules/*/; do
     update-initramfs -c -k "$kver" >/dev/null
     cp "/boot/initrd.img-$kver" "$ARTIFACTDIR/io.mkosi.initrd/initrd.img-$kver"
 done
+
+# Paquets sources de l'image (Source et Built-Using de chaque paquet installé), lus dans la base
+# dpkg de l'image avant que mkosi n'enregistre son manifeste ; rien n'est installé ni retiré
+# entre les deux tant que RemovePackages= reste vide (égalité vérifiée par
+# scripts/release-sources.sh check). scripts/build.sh la copie dans
+# dist/osmose-vps-<amd64|arm64>.sources.tsv ; la publication d'une version y prend la liste des
+# sources Debian à publier avec l'image. Une ligne par paquet, 8 colonnes séparées par des
+# tabulations, sans en-tête : état, paquet, architecture, version, paquet source, version source,
+# Built-Using, Osmose-Sources (empreinte des sources Rust du paquet osmose, vide ailleurs).
+: "${OUTPUTDIR:?}" "${ARCHITECTURE:?}"
+case "$ARCHITECTURE" in
+    x86-64 | arm64) ;;
+    *) echo "erreur : architecture mkosi inattendue : $ARCHITECTURE" >&2; exit 1 ;;
+esac
+sources_tsv="$OUTPUTDIR/osmose-vps-$ARCHITECTURE.sources.tsv"
+dpkg-query -W -f '${db:Status-Status}\t${Package}\t${Architecture}\t${Version}\t${source:Package}\t${source:Version}\t${Built-Using}\t${Osmose-Sources}\n' \
+    > "$sources_tsv"
+# Un champ sur plusieurs lignes décalerait les colonnes : chaque ligne doit en avoir exactement 8,
+# avec un nom de paquet et une version.
+if ! awk -F '\t' 'NF != 8 || $2 == "" || $4 == "" { bad = 1 } END { exit (bad || NR == 0) }' "$sources_tsv"; then
+    echo "erreur : liste des paquets sources mal formée : $sources_tsv" >&2
+    exit 1
+fi

@@ -385,10 +385,35 @@ Ce qui suit n'est pas (encore) couvert, ou repose sur un choix assumé :
     l'intégrité du transfert, pas contre une publication compromise.
   - L'archive Hangover (arm64) et ses `.deb` sont épinglés par SHA-256 dans `wine-sources.toml`, mais
     construits par un tiers.
-  - La CI (`.github/workflows/build.yml`) épingle chaque action GitHub par empreinte de commit et la
-    version de Rust ; `actions/checkout` ne garde pas le jeton du dépôt. Le trousseau Debian utilisé
-    pour construire les images sur l'hôte Ubuntu est téléchargé et vérifié par SHA-256. Les mises à
-    jour de ces épinglages restent manuelles.
+  - La CI (`.github/workflows/build.yml`) épingle chaque action GitHub et mkosi par empreinte de
+    commit (vérifié par `scripts/test-static.sh`), ainsi que la version de Rust ;
+    `actions/checkout` ne garde pas le jeton du dépôt. Le trousseau Debian utilisé pour construire
+    les images sur l'hôte Ubuntu est téléchargé et vérifié par SHA-256. Les mises à jour de ces
+    épinglages restent manuelles.
+  - La publication d'une version (étiquette `vX.Y.Z`) est séparée en deux jobs. `release-sources`,
+    en lecture seule, télécharge et vérifie les sources correspondantes (archive Debian vérifiée
+    par APT avec le trousseau épinglé, crates). `release`, le seul job avec des droits d'écriture
+    (`contents`, `id-token`, `attestations`), ne reçoit que les fichiers déjà vérifiés (l'empreinte
+    de leur `SHA256SUMS` est une sortie du job `release-sources`), les revérifie hors ligne, atteste
+    leur provenance puis publie. Le jeton n'est passé explicitement qu'aux étapes qui appellent
+    `gh` ; `actions/checkout` et `actions/attest` utilisent aussi le jeton du job, implicitement.
+    Sur une étiquette, chaque job qui construit ou publie vérifie d'abord, dans le code du
+    workflow, que sa copie de travail est le commit du run. Un brouillon de release n'est repris
+    que s'il ne contient pas d'autres images que celles du run, et la release doit rester ce
+    brouillon jusqu'à la dernière écriture : une release déjà publiée n'est jamais modifiée par
+    la CI. La provenance SLSA se vérifie avec
+    `gh attestation verify <fichier> --repo osaighi/osmose --cert-identity https://github.com/osaighi/osmose/.github/workflows/build.yml@refs/tags/vX.Y.Z --source-digest <commit> --deny-self-hosted-runners`
+    (le commit est donné dans les notes de version) : sans `--cert-identity`, une attestation
+    signée par n'importe quel workflow du dépôt, sur n'importe quelle branche, serait acceptée.
+    Les étiquettes `v*` doivent être protégées par une règle (*ruleset*, voir
+    [CONTRIBUTING.md](../CONTRIBUTING.md#publier-une-version)) : tant qu'elle n'est pas activée,
+    toute personne qui peut pousser dans le dépôt peut créer, supprimer ou déplacer une étiquette
+    de version. De même, tant que l'immutabilité des releases n'est pas activée, elle peut
+    remplacer les fichiers d'une release publiée (et ses notes). `gh attestation verify` le
+    détecte à condition que la règle des étiquettes soit active : sinon, l'étiquette peut être
+    recréée sur un autre commit, avec un workflow modifié, et `--cert-identity` (le workflow et
+    l'étiquette, pas le commit) accepte ses attestations. `--source-digest` le détecte dans tous
+    les cas, avec un commit connu par ailleurs (pas seulement lu dans les notes de version).
 - **Pas encore de Secure Boot, ni de chiffrement du disque.** De toute façon, l'hébergeur a accès au
   disque et à la mémoire.
 - **Sans `systemd-creds --user`**, les identifiants sont stockés en clair (0600). Le chemin chiffré

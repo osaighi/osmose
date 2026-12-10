@@ -33,10 +33,11 @@ accusent réception, évaluent le problème, préparent un correctif et publient
 
 ## Versions concernées
 
-Osmose n'a pas encore de version publiée. Seule la branche principale reçoit des correctifs de
-sécurité. Les paquets Debian de l'image reçoivent les mises à jour de sécurité de Debian
-(`unattended-upgrades`) ; les paquets `osmose` et `osmose-base` ne sont mis à jour qu'en
-reconstruisant l'image (voir [docs/feuille-de-route.md](docs/feuille-de-route.md)).
+Seules la dernière version publiée (*Releases*) et la branche principale reçoivent des correctifs
+de sécurité ; aucune version n'est encore publiée. Les paquets Debian de l'image reçoivent les
+mises à jour de sécurité de Debian (`unattended-upgrades`) ; les paquets `osmose` et `osmose-base`
+ne sont mis à jour qu'en reconstruisant l'image (voir
+[docs/feuille-de-route.md](docs/feuille-de-route.md)).
 
 ## Périmètre
 

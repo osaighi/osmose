@@ -1,15 +1,33 @@
 # Intégration continue d'Osmose.
 #
 # - rust          : formatage, clippy (avertissements = erreurs), tests du workspace ;
-# - static        : scripts/test-static.sh (shellcheck, nftables, sonde RDP, apply-desktop) ;
+# - static        : scripts/test-static.sh (shellcheck, nftables, sonde RDP, apply-desktop, règles de
+#                   ce workflow, auto-test des scripts de publication) ;
 # - image         : construction de l'image VPS (amd64 sur x86-64, arm64 sur un exécuteur ARM natif)
-#                   puis tests de bout en bout rapides dans QEMU. Artefacts : manifeste de paquets et
-#                   rapports de test à chaque run ; l'image (.qcow2) seulement pour une étiquette v*,
-#                   un jour : elle contient des paquets sous GPL et n'est publiée qu'avec ses sources ;
+#                   puis tests de bout en bout rapides dans QEMU. Artefacts : manifeste de paquets,
+#                   liste de leurs paquets sources (.sources.tsv) et rapports de test à chaque run ;
+#                   l'image (.qcow2) seulement pour une étiquette v* dont la construction et les
+#                   tests ont réussi, un jour : elle contient des paquets sous GPL et n'est publiée
+#                   qu'avec ses sources ;
+# - release-sources : étiquette v* poussée seulement, après rust, static et les deux images (e2e
+#                   compris) au vert ; lecture seule : vérifie les images et l'étiquette, télécharge
+#                   et vérifie leurs sources correspondantes (paquets Debian aux versions installées,
+#                   sources d'Osmose avec les crates) ; artefact release-bundle (un jour) et, en
+#                   sortie du job, l'empreinte de son SHA256SUMS ;
+# - release       : ensuite seulement ; seul job à pouvoir écrire une release : n'accepte que le
+#                   release-bundle de cette empreinte, le revérifie hors ligne, atteste la provenance
+#                   (SLSA) puis publie images, sources, SOURCES.md et SHA256SUMS dans la release de
+#                   l'étiquette (pre-release pour 0.x et les rc) ; ne fait rien si cette release est
+#                   déjà publiée avec le même contenu ;
 # - wine-sources  : lancement manuel seulement (« task » = wine-sources) : récupère l'archive
 #                   Hangover pour Debian 13 arm64, vérifie son contenu et affiche le fragment TOML
 #                   [arm64] (méthode « archive ») de packaging/files/usr/share/osmose/wine-sources.toml ;
-#                   miroir facultatif des .deb un par un (méthode « debs »).
+#                   miroir facultatif des .deb un par un (méthode « debs »), jamais sous une
+#                   étiquette v[0-9]… ni dans une release qui n'est pas un « Miroir Hangover ».
+#
+# Sur une étiquette, chaque job qui construit ou publie vérifie d'abord, dans le code du workflow
+# (fixé au démarrage du run), que sa copie de travail est le commit du run ($GITHUB_SHA) : une
+# étiquette déplacée pendant le run ne change pas le code exécuté ni les sources publiées.
 #
 # Actions tierces épinglées par empreinte de commit (étiquette en commentaire) et chaîne Rust
 # épinglée (RUST_TOOLCHAIN) : une nouvelle version de clippy ou d'une action ne change pas le
@@ -143,6 +161,14 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Commit du run (étiquette de version seulement)
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        run: |
+          if [ "$(git rev-parse HEAD)" != "$GITHUB_SHA" ]; then
+            echo "::error::Copie de travail différente du commit du run (étiquette déplacée ?)."
+            exit 1
+          fi
+
       - name: Outils de construction et de test
         run: |
           sudo apt-get update
@@ -161,25 +187,10 @@ jobs:
       - name: Trousseau de l'archive Debian (clés de trixie)
         # Le paquet debian-archive-keyring d'Ubuntu 24.04 (2023.4) n'a pas les clés de Debian 13 :
         # l'archive de trixie n'y est vérifiable que tant qu'elle est aussi signée par la clé de
-        # bookworm. Le trousseau de trixie (empreinte épinglée) le complète ; s'il a disparu du
-        # dépôt (nouvelle version), celui de l'exécuteur est conservé, avec un avertissement.
-        env:
-          KEYRING_URL: https://deb.debian.org/debian/pool/main/d/debian-archive-keyring/debian-archive-keyring_2025.1_all.deb
-          KEYRING_SHA256: 9ea7778e443144ca490668737a8ab22dd3e748bb99e805e22ec055abeb3c7fac
-        run: |
-          set -euo pipefail
-          tmp=$RUNNER_TEMP/debian-keyring
-          rm -rf "$tmp" && mkdir -p "$tmp"
-          if curl -fsSL --retry 3 -o "$tmp/keyring.deb" "$KEYRING_URL"; then
-            echo "$KEYRING_SHA256  $tmp/keyring.deb" | sha256sum -c -
-            dpkg-deb -x "$tmp/keyring.deb" "$tmp/x"
-            sudo install -m 0644 "$tmp"/x/usr/share/keyrings/debian-archive-*.gpg /usr/share/keyrings/
-          else
-            echo "::warning::Trousseau Debian 2025.1 introuvable : trousseau de l'exécuteur conservé (mettre à jour KEYRING_URL et KEYRING_SHA256)."
-          fi
-          if ! gpg --show-keys /usr/share/keyrings/debian-archive-keyring.gpg | grep -q '13/trixie'; then
-            echo "::warning::Le trousseau Debian de l'exécuteur n'a pas les clés de trixie."
-          fi
+        # bookworm. Le trousseau de trixie (empreinte épinglée dans le script, seul épinglage,
+        # partagé avec le job release-sources) le complète ; s'il a disparu du dépôt (nouvelle
+        # version), celui de l'exécuteur est conservé, avec un avertissement.
+        run: scripts/ci-debian-keyring.sh
 
       - name: mkosi v25.3
         # Épinglé par empreinte de commit (étiquette v25.3), comme les actions.
@@ -212,6 +223,28 @@ jobs:
         # Pas de cache pour une étiquette : les binaires d'une version partent d'une construction propre.
         if: github.ref_type != 'tag'
 
+      - name: Version des paquets (étiquette de version seulement)
+        # vX.Y.Z donne X.Y.Z, vX.Y.Z-rc.N donne X.Y.Z~rc.N : une rc n'a jamais la version d'une
+        # finale. L'étiquette passe par l'environnement (jamais interpolée dans le script) et
+        # n'est utilisée qu'une fois validée ; build-deb.sh vérifie que X.Y.Z est la version du
+        # workspace Cargo. Ailleurs, la version des paquets est celle de Cargo.toml.
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          re='^v((0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*))(-rc\.(0|[1-9][0-9]*))?$'
+          if ! [[ $TAG =~ $re ]]; then
+            echo "::error::Étiquette de version invalide : vX.Y.Z ou vX.Y.Z-rc.N attendu."
+            exit 1
+          fi
+          version=${BASH_REMATCH[1]}
+          if [ -n "${BASH_REMATCH[5]}" ]; then
+            version+="~rc.${BASH_REMATCH[6]}"
+          fi
+          echo "OSMOSE_DEB_VERSION=$version" >> "$GITHUB_ENV"
+          echo "Version des paquets : $version"
+
       - name: Paquets Debian (osmose, osmose-base)
         # Compilés avec l'utilisateur de l'exécuteur : cargo n'est pas dans le PATH de sudo.
         run: packaging/build-deb.sh ${{ matrix.arch }}
@@ -229,31 +262,17 @@ jobs:
         run: sudo chown -R "$(id -u):$(id -g)" dist tests/out 2>/dev/null || true
 
       - name: Artefact manifeste
-        # Liste des paquets de l'image, à chaque run (sans l'image elle-même).
+        # Liste des paquets de l'image et de leurs paquets sources, à chaque run (sans l'image
+        # elle-même).
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: osmose-meta-${{ matrix.arch }}
           path: |
             dist/osmose-vps-${{ matrix.arch }}.manifest.json
+            dist/osmose-vps-${{ matrix.arch }}.sources.tsv
           if-no-files-found: error
           retention-days: 14
-
-      - name: Artefact image (étiquette de version seulement)
-        # L'image contient des paquets sous GPL : elle n'est distribuée qu'avec ses sources
-        # correspondantes, dans la release de l'étiquette. L'artefact ne sert qu'à passer l'image
-        # au job de publication ; il n'est jamais produit pour une branche ou une PR.
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: osmose-vps-${{ matrix.arch }}
-          path: |
-            dist/osmose-vps-${{ matrix.arch }}.qcow2
-            dist/osmose-vps-${{ matrix.arch }}.qcow2.sha256
-            dist/osmose-vps-${{ matrix.arch }}.manifest.json
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 1
 
       - name: Artefact rapports de test
         if: ${{ !cancelled() }}
@@ -268,6 +287,179 @@ jobs:
             !tests/out/vm-*/**
           if-no-files-found: warn
           retention-days: 14
+
+      - name: Artefact image (étiquette de version seulement)
+        # L'image contient des paquets sous GPL : elle n'est distribuée qu'avec ses sources
+        # correspondantes, dans la release de l'étiquette. L'artefact ne sert qu'à passer l'image
+        # au job release-sources ; il n'est jamais produit pour une branche ou une PR. Dernière
+        # étape, sans always() ni !cancelled() : seulement si toutes les précédentes (construction,
+        # tests de bout en bout, autres artefacts) ont réussi.
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: osmose-vps-${{ matrix.arch }}
+          path: |
+            dist/osmose-vps-${{ matrix.arch }}.qcow2
+            dist/osmose-vps-${{ matrix.arch }}.qcow2.sha256
+            dist/osmose-vps-${{ matrix.arch }}.manifest.json
+            dist/osmose-vps-${{ matrix.arch }}.sources.tsv
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  release-sources:
+    name: Sources de la release (lecture seule)
+    # Étiquette v* poussée seulement. Sans always() ni !cancelled(), le success() implicite exige
+    # rust, static et les deux jambes d'image (construction ET e2e) au vert.
+    needs: [rust, static, image]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    # Lecture seule : ce job télécharge des données de tiers (archive Debian, crates.io) ; il n'a
+    # ni droit d'écriture ni jeton OIDC (attestation et publication : job release).
+    permissions:
+      contents: read
+    # Empreinte du SHA256SUMS vérifié : le job release ne publie que ce lot de fichiers.
+    outputs:
+      sums: ${{ steps.sums.outputs.sums }}
+    env:
+      # Étiquette passée par l'environnement (jamais interpolée dans un script), validée par les
+      # scripts.
+      TAG: ${{ github.ref_name }}
+      RELEASE_DIR: release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Commit du run
+        run: |
+          if [ "$(git rev-parse HEAD)" != "$GITHUB_SHA" ]; then
+            echo "::error::Copie de travail différente du commit du run (étiquette déplacée ?)."
+            exit 1
+          fi
+
+      - name: Images de ce run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: osmose-vps-*
+          path: release
+          merge-multiple: true
+
+      - name: Trousseau de l'archive Debian (clés de trixie)
+        # Même trousseau épinglé que pour construire l'image : APT vérifie avec lui la chaîne
+        # signée InRelease → Sources → fichiers des paquets sources.
+        run: scripts/ci-debian-keyring.sh
+
+      - name: Rust (cargo vendor)
+        # rustup est préinstallé sur l'exécuteur : pas d'action tierce dans ce job.
+        run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+
+      - name: Vérifier les images et l'étiquette
+        run: scripts/release-sources.sh check "$RELEASE_DIR" "$TAG"
+
+      - name: Sources correspondantes (Debian, Osmose)
+        env:
+          # Lecture seule (contents: read) : comparaison de l'étiquette avec la branche principale.
+          GH_TOKEN: ${{ github.token }}
+          RUSTUP_TOOLCHAIN: ${{ env.RUST_TOOLCHAIN }}
+          OSMOSE_RELEASE_WORK: ${{ runner.temp }}/osmose-release
+        run: scripts/release-sources.sh fetch --git "$RELEASE_DIR" "$TAG"
+
+      - name: Vérifier les fichiers à publier
+        run: scripts/release-sources.sh verify "$RELEASE_DIR" "$TAG"
+
+      - name: Empreinte des fichiers vérifiés
+        # SHA256SUMS couvre tous les autres fichiers : son empreinte, sortie de ce job, désigne
+        # le lot exact que le job release a le droit de publier.
+        id: sums
+        run: |
+          sums=$(sha256sum < "$RELEASE_DIR/SHA256SUMS")
+          echo "sums=${sums%% *}" >> "$GITHUB_OUTPUT"
+
+      - name: Artefact des fichiers à publier
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-bundle
+          path: release/
+          if-no-files-found: error
+          # Images et archives déjà compressées.
+          compression-level: 0
+          retention-days: 1
+
+  release:
+    name: Publication de la release (images, sources, provenance)
+    # Même condition ; release-sources au vert (donc rust, static et les deux images aussi).
+    needs: [release-sources]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    # Seul job qui écrit une release. Il ne télécharge rien d'autre que l'artefact de
+    # release-sources, lié à ce job par l'empreinte de son SHA256SUMS et revérifié hors ligne avant
+    # toute écriture.
+    permissions:
+      contents: write      # brouillon, fichiers, publication
+      id-token: write      # attestation de provenance (Sigstore)
+      attestations: write
+    env:
+      TAG: ${{ github.ref_name }}
+      RELEASE_DIR: release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Commit du run
+        run: |
+          if [ "$(git rev-parse HEAD)" != "$GITHUB_SHA" ]; then
+            echo "::error::Copie de travail différente du commit du run (étiquette déplacée ?)."
+            exit 1
+          fi
+
+      - name: Fichiers vérifiés par release-sources
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-bundle
+          path: release
+
+      - name: Même lot que celui vérifié par release-sources
+        # Un artefact n'est lié à aucun job : seul le lot vérifié par release-sources est accepté,
+        # son SHA256SUMS devant avoir l'empreinte que ce job a donnée en sortie (verify contrôle
+        # ensuite chaque fichier contre SHA256SUMS).
+        env:
+          SUMS: ${{ needs.release-sources.outputs.sums }}
+        run: |
+          got=$(sha256sum < "$RELEASE_DIR/SHA256SUMS")
+          if ! [[ $SUMS =~ ^[0-9a-f]{64}$ ]] || [ "${got%% *}" != "$SUMS" ]; then
+            echo "::error::release-bundle différent des fichiers vérifiés par release-sources."
+            exit 1
+          fi
+
+      - name: Revérifier les fichiers à publier (hors ligne)
+        run: scripts/release-sources.sh verify "$RELEASE_DIR" "$TAG"
+
+      - name: État de la release
+        # none, draft ou published (même contenu) ; échec si la release publiée diffère, ou si
+        # le brouillon existant ne peut pas être repris (images d'un autre run, déjà publié).
+        id: state
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/release-publish.sh state "$RELEASE_DIR" "$TAG"
+
+      - name: Attestation de provenance
+        # Provenance SLSA de chaque fichier listé dans SHA256SUMS (tous les fichiers publiés sauf
+        # SHA256SUMS lui-même), signée pour build.yml à cette étiquette.
+        if: steps.state.outputs.state != 'published'
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-checksums: release/SHA256SUMS
+
+      - name: Publier
+        # Brouillon, envoi et contrôle des fichiers, puis publication en dernière écriture.
+        if: steps.state.outputs.state != 'published'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/release-publish.sh publish "$RELEASE_DIR" "$TAG"
 
   wine-sources:
     name: Sources Wine arm64 (Hangover, Debian 13)
@@ -304,6 +496,12 @@ jobs:
           fi
           if [ -n "$MIRROR_TAG" ] && ! [[ $MIRROR_TAG =~ $re_tag ]]; then
             echo "::error::Étiquette de miroir invalide."
+            exit 1
+          fi
+          # Les étiquettes v[0-9]… sont celles des versions d'Osmose (job release) : un miroir ne
+          # doit jamais occuper ni modifier leur release.
+          if [[ $MIRROR_TAG =~ ^v[0-9] ]]; then
+            echo "::error::Étiquette de miroir réservée aux versions d'Osmose (v[0-9]…) : choisir un autre nom, par exemple hangover-<version>."
             exit 1
           fi
 
@@ -442,6 +640,16 @@ jobs:
           tag=$(cat "$WORK/hangover-tag")
           read -r tarname tar_sha < "$WORK/hangover-archive"
           mapfile -t files < <(find "$WORK/out" -maxdepth 1 -type f -name '*.deb' | LC_ALL=C sort)
+          # Release existante : seulement un miroir Hangover (titre « Miroir Hangover … »), jamais
+          # une autre release du dépôt (une version d'Osmose, par exemple).
+          exists=0
+          if title=$(gh release view "$MIRROR_TAG" --repo "$GITHUB_REPOSITORY" --json name --jq .name 2>/dev/null); then
+            exists=1
+            if [[ $title != "Miroir Hangover "* ]]; then
+              echo "::error::La release $MIRROR_TAG existe déjà et n'est pas un miroir Hangover (titre « $title ») : rien n'est publié."
+              exit 1
+            fi
+          fi
           # Jamais de binaires sans leurs sources : le code source de Hangover à cette étiquette,
           # sous-modules compris (Wine, FEX, Box64), est publié dans la même release. Sans lui
           # (clone impossible), rien n'est publié.
@@ -450,7 +658,7 @@ jobs:
             "https://github.com/$HANGOVER_REPO.git" "$WORK/hangover-$tag"
           tar --exclude-vcs -C "$WORK" -cf - "hangover-$tag" | xz -T0 -6 > "$WORK/out/$srcname"
           (cd "$WORK/out" && sha256sum "$srcname" >> SHA256SUMS)
-          if ! gh release view "$MIRROR_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+          if [ "$exists" = 0 ]; then
             notes="Paquets .deb de Hangover $tag pour Debian 13 « trixie » (arm64), extraits sans modification de l'archive $tarname (SHA-256 $tar_sha) : https://github.com/$HANGOVER_REPO/releases/tag/$tag
           Sources correspondantes : $srcname (dans cette release ; dépôt d'origine : https://github.com/$HANGOVER_REPO/tree/$tag). Wine : LGPL ; FEX, Box64 : MIT ; voir les licences de chaque projet.
           Utilisés par osmose-broker (action wine_install) via /usr/share/osmose/wine-sources.toml."

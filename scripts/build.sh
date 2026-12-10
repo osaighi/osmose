@@ -6,7 +6,12 @@
 #   1. paquets Debian (packaging/build-deb.sh) ;
 #   2. image disque mkosi (image/) ;
 #   3. dist/osmose-vps-<arch>.raw (image brute) et dist/osmose-vps-<arch>.qcow2
-#      (qemu-img convert -c -O qcow2) ; affiche les tailles.
+#      (qemu-img convert -c -O qcow2, avec son .sha256) ;
+#   4. dist/osmose-vps-<arch>.manifest.json (paquets de l'image, manifeste de mkosi) et
+#      dist/osmose-vps-<arch>.sources.tsv (leurs paquets sources, écrits par
+#      image/mkosi.postinst.chroot), tous deux obligatoires : la publication d'une version
+#      (scripts/release-sources.sh) en a besoin ;
+#   5. affiche les tailles.
 #
 # Variables d'environnement :
 #   OSMOSE_SKIP_DEB=1   réutiliser les .deb déjà présents dans dist/
@@ -94,6 +99,14 @@ fi
 
 # ------------------------------------------------------------------ 3. image
 
+OUT_DIR="$IMAGE_DIR/mkosi.output"
+MANIFEST_SRC="$OUT_DIR/osmose-vps-$MKOSI_ARCH.manifest"
+SOURCES_SRC="$OUT_DIR/osmose-vps-$MKOSI_ARCH.sources.tsv"
+MANIFEST="$DIST/osmose-vps-$ARCH.manifest.json"
+SOURCES="$DIST/osmose-vps-$ARCH.sources.tsv"
+# Listes d'une construction précédente : jamais reprises avec une nouvelle image.
+rm -f "$MANIFEST" "$SOURCES" "$MANIFEST_SRC" "$SOURCES_SRC"
+
 log "construction de l'image ($MKOSI_ARCH) avec mkosi"
 start=$(date +%s)
 mkosi_cmd=("$MKOSI" -C "$IMAGE_DIR" --architecture="$MKOSI_ARCH" --force)
@@ -104,18 +117,18 @@ mkosi_cmd+=(build)
 "${mkosi_cmd[@]}"
 log "mkosi terminé en $(( $(date +%s) - start )) s"
 
-OUT_DIR="$IMAGE_DIR/mkosi.output"
 RAW_SRC="$OUT_DIR/osmose-vps-$MKOSI_ARCH.raw"
 [ -f "$RAW_SRC" ] || die "image introuvable : $RAW_SRC"
+[ -s "$MANIFEST_SRC" ] || die "manifeste de mkosi absent ou vide : $MANIFEST_SRC (ManifestFormat=json)"
+[ -s "$SOURCES_SRC" ] || die "liste des paquets sources absente ou vide : $SOURCES_SRC (image/mkosi.postinst.chroot)"
 
 RAW="$DIST/osmose-vps-$ARCH.raw"
 QCOW="$DIST/osmose-vps-$ARCH.qcow2"
 rm -f "$RAW" "$QCOW"
 # Copie creuse (l'image brute contient surtout des zéros).
 cp --sparse=always "$RAW_SRC" "$RAW"
-if [ -f "$OUT_DIR/osmose-vps-$MKOSI_ARCH.manifest" ]; then
-    cp "$OUT_DIR/osmose-vps-$MKOSI_ARCH.manifest" "$DIST/osmose-vps-$ARCH.manifest.json"
-fi
+cp "$MANIFEST_SRC" "$MANIFEST"
+cp "$SOURCES_SRC" "$SOURCES"
 
 log "conversion en qcow2 compressé"
 qemu-img convert -c -O qcow2 "$RAW" "$QCOW"

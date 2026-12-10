@@ -7,7 +7,9 @@
 #
 # Variables d'environnement :
 #   CARGO_TARGET_DIR      répertoire cible cargo (défaut : <dépôt>/target)
-#   OSMOSE_DEB_VERSION    version des paquets (défaut : version du workspace Cargo)
+#   OSMOSE_DEB_VERSION    version des paquets : X.Y.Z (défaut : version du workspace Cargo) ou
+#                         X.Y.Z~rc.N (étiquette vX.Y.Z-rc.N), X.Y.Z étant toujours la version du
+#                         workspace Cargo ; « ~ » classe la rc avant la version finale X.Y.Z
 #   OSMOSE_DIST_DIR       répertoire de sortie (défaut : <dépôt>/dist)
 #   OSMOSE_STRICT=1       échouer si un binaire ne compile pas (défaut : avertissement)
 #   OSMOSE_SKIP_CARGO=1   ne pas compiler, utiliser les binaires déjà présents (le paquet est
@@ -55,9 +57,20 @@ workspace_version() {
     ' "$ROOT/Cargo.toml"
 }
 
-VERSION=${OSMOSE_DEB_VERSION:-$(workspace_version)}
-[ -n "$VERSION" ] || die "version introuvable dans Cargo.toml"
-[[ "$VERSION" =~ ^[0-9][A-Za-z0-9.+~-]*$ ]] || die "version Debian invalide : $VERSION"
+# Version des paquets : celle du workspace Cargo (X.Y.Z, celle qu'affichent les binaires), ou
+# X.Y.Z~rc.N pour une étiquette vX.Y.Z-rc.N : une rc n'a ainsi jamais la version d'une finale
+# (scripts/release-sources.sh vérifie la correspondance avec l'étiquette).
+CARGO_VERSION_RE='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+DEB_VERSION_RE='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(~rc\.(0|[1-9][0-9]*))?$'
+CARGO_VERSION=$(workspace_version)
+[ -n "$CARGO_VERSION" ] || die "version introuvable dans Cargo.toml"
+[[ $CARGO_VERSION =~ $CARGO_VERSION_RE ]] ||
+    die "version du workspace Cargo invalide : $CARGO_VERSION (X.Y.Z attendu)"
+VERSION=${OSMOSE_DEB_VERSION:-$CARGO_VERSION}
+[[ $VERSION =~ $DEB_VERSION_RE ]] ||
+    die "OSMOSE_DEB_VERSION invalide : $VERSION (X.Y.Z ou X.Y.Z~rc.N attendu)"
+[ "${VERSION%%"~"*}" = "$CARGO_VERSION" ] ||
+    die "OSMOSE_DEB_VERSION $VERSION ne correspond pas à la version du workspace Cargo ($CARGO_VERSION)"
 
 # Horodatage des fichiers des paquets. Passé à dpkg-deb seulement (pas à cargo) : le script
 # de construction d'aws-lc-sys dépend de SOURCE_DATE_EPOCH, une valeur qui change à chaque
@@ -280,6 +293,50 @@ compute_shlibs() {
     printf '%s' "$out"
 }
 
+# Bibliothèque standard de Rust (core, alloc, std…), liée statiquement dans chaque binaire :
+# son avis de copyright et les textes des licences fournis avec la chaîne utilisée (composant
+# rustc de rustup, share/doc/rust du sysroot), ajoutés à la fin des avis des bibliothèques.
+# Sources et licences de la bibliothèque standard sont les mêmes pour toutes les cibles : la
+# chaîne de l'hôte convient aussi à la compilation croisée arm64.
+append_std_notices() {
+    local out=$1 sysroot doc rustc_version f notice="" texts=()
+    sysroot=$(cd "$ROOT" && rustc --print sysroot) || die "rustc --print sysroot a échoué"
+    rustc_version=$(cd "$ROOT" && rustc -V) || die "rustc -V a échoué"
+    doc=$sysroot/share/doc/rust
+    # Avis propre à la bibliothèque standard ; à défaut, celui de toute la chaîne.
+    for f in COPYRIGHT-library.html COPYRIGHT.html COPYRIGHT; do
+        if [ -f "$doc/$f" ]; then notice=$doc/$f; break; fi
+    done
+    [ -n "$notice" ] || die "avis de la bibliothèque standard de Rust introuvable dans $doc (chaîne rustup attendue)"
+    if [ -d "$doc/licenses" ]; then
+        while IFS= read -r -d '' f; do
+            texts+=("$f")
+        done < <(find "$doc/licenses" -maxdepth 1 -type f -print0 | LC_ALL=C sort -z)
+    fi
+    for f in LICENSE-APACHE LICENSE-MIT; do
+        [ -f "$doc/$f" ] && texts+=("$doc/$f")
+    done
+    [ ${#texts[@]} -gt 0 ] || die "textes des licences de Rust introuvables dans $doc (chaîne rustup attendue)"
+    {
+        printf '\n\nBibliothèque standard de Rust\n'
+        printf '=============================\n\n'
+        printf '%s\n' \
+            "La bibliothèque standard de Rust (core, alloc, std et les bibliothèques qu'elle inclut)" \
+            "est liée statiquement dans chaque binaire d'Osmose. Elle est distribuée sous licence" \
+            "« MIT OR Apache-2.0 », sauf exceptions indiquées dans son avis de copyright, reproduit" \
+            "ci-dessous. Suivent les textes des licences fournis avec la chaîne Rust (certains ne" \
+            "concernent que le compilateur ou sa documentation)." \
+            "Chaîne utilisée : $rustc_version." \
+            "Sources : https://github.com/rust-lang/rust (étiquette de la version de rustc)."
+        for f in "$notice" "${texts[@]}"; do
+            printf '\n--- %s ---\n' "${f#"$sysroot"/}"
+            cat "$f"
+            # Fin de ligne finale, si le fichier n'en a pas.
+            [ -z "$(tail -c 1 "$f")" ] || printf '\n'
+        done
+    } >> "$out"
+}
+
 build_package() {
     local stage=$1 out=$2
     write_conffiles "$stage"
@@ -318,8 +375,9 @@ if [ ${#missing[@]} -gt 0 ]; then
 fi
 log "binaires inclus : ${included[*]:-aucun}"
 
-# Licences et avis des bibliothèques Rust liées statiquement dans les binaires (obligatoires :
-# sans eux, pas de paquet). /usr/share/doc/osmose/copyright (sources) y renvoie.
+# Licences et avis des bibliothèques Rust liées statiquement dans les binaires, bibliothèque
+# standard comprise (obligatoires : sans eux, pas de paquet). /usr/share/doc/osmose/copyright
+# (sources) y renvoie.
 if [ ${#included[@]} -gt 0 ]; then
     command -v cargo >/dev/null 2>&1 || die "cargo introuvable (avis des bibliothèques Rust)"
     notices_target=${TRIPLE:-$(rustc -vV 2>/dev/null | sed -n 's/^host: //p')}
@@ -327,6 +385,7 @@ if [ ${#included[@]} -gt 0 ]; then
     python3 -I "$ROOT/packaging/third-party-notices.py" --target "$notices_target" \
         --manifest "$ROOT/Cargo.toml" > "$WORK/dependances-rust.txt" ||
         die "avis des bibliothèques Rust impossibles à produire"
+    append_std_notices "$WORK/dependances-rust.txt"
     install -d -m 0755 "$STAGE/usr/share/osmose/licences"
     gzip -9n < "$WORK/dependances-rust.txt" > "$STAGE/usr/share/osmose/licences/dependances-rust.txt.gz"
     chmod 0644 "$STAGE/usr/share/osmose/licences/dependances-rust.txt.gz"
