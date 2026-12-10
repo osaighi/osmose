@@ -158,10 +158,11 @@ both BIOS and UEFI work.
 
 ### 1. Get the image
 
-- **Download** `osmose-vps-<arch>.qcow2` and its `.sha256` file. They will be published in the
-  repository's *Releases*. CI (`.github/workflows/build.yml`) will also provide
-  `osmose-vps-amd64` / `osmose-vps-arm64` artifacts (*Actions* tab, GitHub account required, kept
-  for 14 days), but it has not run on GitHub yet: in the meantime, build the image (see below).
+- **Download** `osmose-vps-<arch>.qcow2` and its `.sha256` file from the repository's
+  [*Releases*](https://github.com/osaighi/osmose/releases), where CI will publish them, together
+  with their corresponding sources, for each version tag. No version has been published yet: in the
+  meantime, build the image (see below). CI does not offer the images as *Actions* artifacts: they
+  contain GPL-licensed packages and are only distributed with their sources.
   Verify the checksum:
   ```sh
   sha256sum -c osmose-vps-amd64.qcow2.sha256
@@ -296,7 +297,8 @@ Details, limits and removing a prefix: [docs/applications-windows.md](docs/appli
 **Host**: Ubuntu 24.04 or Debian 13, root privileges (mkosi, binfmt_misc). Required tools: Rust ≥ 1.95
 ([rustup](https://rustup.rs); CI uses 1.100.1), mkosi 25.3, `qemu-utils`, `debian-archive-keyring`,
 `grub-common` (+ `grub-pc-bin` on amd64), `dosfstools`, `mtools`, `xorriso` or `genisoimage`,
-`bubblewrap`, `dpkg-dev`. For the tests: `qemu-system-x86` + `ovmf`, or `qemu-system-arm` +
+`bubblewrap`, `dpkg-dev`, `reprepro` (mkosi uses it to turn the locally built Osmose packages into
+a package repository). For the tests: `qemu-system-x86` + `ovmf`, or `qemu-system-arm` +
 `qemu-efi-aarch64`, plus `freerdp3-x11`, `xvfb`, `imagemagick`, `python3` (and `shellcheck` for
 `test-static.sh`). To build arm64 on an x86-64 host: `qemu-user-static`, `gcc-aarch64-linux-gnu`,
 `rustup target add aarch64-unknown-linux-gnu`, and the arm64 development libraries of fontconfig and

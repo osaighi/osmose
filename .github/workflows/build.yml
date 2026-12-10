@@ -3,7 +3,9 @@
 # - rust          : formatage, clippy (avertissements = erreurs), tests du workspace ;
 # - static        : scripts/test-static.sh (shellcheck, nftables, sonde RDP, apply-desktop) ;
 # - image         : construction de l'image VPS (amd64 sur x86-64, arm64 sur un exécuteur ARM natif)
-#                   puis tests de bout en bout rapides dans QEMU ; image et rapports en artefacts ;
+#                   puis tests de bout en bout rapides dans QEMU. Artefacts : manifeste de paquets et
+#                   rapports de test à chaque run ; l'image (.qcow2) seulement pour une étiquette v*,
+#                   un jour : elle contient des paquets sous GPL et n'est publiée qu'avec ses sources ;
 # - wine-sources  : lancement manuel seulement (« task » = wine-sources) : récupère l'archive
 #                   Hangover pour Debian 13 arm64, vérifie son contenu et affiche le fragment TOML
 #                   [arm64] (méthode « archive ») de packaging/files/usr/share/osmose/wine-sources.toml ;
@@ -17,6 +19,9 @@ name: build
 
 on:
   push:
+    # Toutes les branches ; parmi les étiquettes, seulement les versions (v*).
+    branches: ["**"]
+    tags: ["v*"]
   pull_request:
   workflow_dispatch:
     inputs:
@@ -76,6 +81,8 @@ jobs:
           components: rustfmt, clippy
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        # Pas de cache pour une étiquette : les binaires d'une version partent d'une construction propre.
+        if: github.ref_type != 'tag'
 
       - name: Formatage
         run: cargo fmt --all --check
@@ -140,7 +147,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            ${{ matrix.packages }} qemu-utils grub-common \
+            ${{ matrix.packages }} qemu-utils grub-common reprepro \
             debian-archive-keyring dosfstools e2fsprogs fdisk mtools xorriso genisoimage \
             bubblewrap zstd cpio xz-utils python3 python3-venv git \
             freerdp3-x11 xvfb openssh-client \
@@ -148,6 +155,8 @@ jobs:
           # Pas de paquet « systemd-repart » sur Ubuntu 24.04 : il est fourni par « systemd ».
           command -v systemd-repart
           command -v bwrap
+          # mkosi en a besoin pour faire de dist/pkgs-<arch> un dépôt local (PackageDirectories=).
+          command -v reprepro
 
       - name: Trousseau de l'archive Debian (clés de trixie)
         # Le paquet debian-archive-keyring d'Ubuntu 24.04 (2023.4) n'a pas les clés de Debian 13 :
@@ -173,9 +182,11 @@ jobs:
           fi
 
       - name: mkosi v25.3
+        # Épinglé par empreinte de commit (étiquette v25.3), comme les actions.
         run: |
           sudo python3 -m venv /opt/mkosi-venv
-          sudo /opt/mkosi-venv/bin/pip install --no-cache-dir "git+https://github.com/systemd/mkosi.git@v25.3"
+          sudo /opt/mkosi-venv/bin/pip install --no-cache-dir \
+            "git+https://github.com/systemd/mkosi.git@54c625c380ef5500f17460981a3c67b109b6a847"
           sudo ln -sf /opt/mkosi-venv/bin/mkosi /usr/local/bin/mkosi
           mkosi --version
 
@@ -198,6 +209,8 @@ jobs:
           targets: ${{ matrix.arch == 'arm64' && 'aarch64-unknown-linux-gnu' || '' }}
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        # Pas de cache pour une étiquette : les binaires d'une version partent d'une construction propre.
+        if: github.ref_type != 'tag'
 
       - name: Paquets Debian (osmose, osmose-base)
         # Compilés avec l'utilisateur de l'exécuteur : cargo n'est pas dans le PATH de sudo.
@@ -215,8 +228,22 @@ jobs:
         if: ${{ !cancelled() }}
         run: sudo chown -R "$(id -u):$(id -g)" dist tests/out 2>/dev/null || true
 
-      - name: Artefact image
+      - name: Artefact manifeste
+        # Liste des paquets de l'image, à chaque run (sans l'image elle-même).
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: osmose-meta-${{ matrix.arch }}
+          path: |
+            dist/osmose-vps-${{ matrix.arch }}.manifest.json
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Artefact image (étiquette de version seulement)
+        # L'image contient des paquets sous GPL : elle n'est distribuée qu'avec ses sources
+        # correspondantes, dans la release de l'étiquette. L'artefact ne sert qu'à passer l'image
+        # au job de publication ; il n'est jamais produit pour une branche ou une PR.
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: osmose-vps-${{ matrix.arch }}
@@ -226,7 +253,7 @@ jobs:
             dist/osmose-vps-${{ matrix.arch }}.manifest.json
           if-no-files-found: error
           compression-level: 0
-          retention-days: 14
+          retention-days: 1
 
       - name: Artefact rapports de test
         if: ${{ !cancelled() }}
